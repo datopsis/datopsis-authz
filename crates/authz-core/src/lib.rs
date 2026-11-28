@@ -162,6 +162,9 @@ pub fn validate_mutation(mutation: &Mutation) -> Result<()> {
             validate_resource(resource, "resource")?;
             anyhow::ensure!(!resource.id.is_empty(), "empty resource ID before delete");
         }
+        // Removal must always be possible, so an operator can delete a legacy
+        // record that predates validation; only additions are checked.
+        Mutation::Grant { remove: true, .. } => (),
         Mutation::Grant { grant, .. } => {
             validate_resource(&grant.subject, "grant subject")?;
             validate_resource(&grant.resource, "grant resource")?;
@@ -252,6 +255,10 @@ impl Store {
                 self.grants
                     .retain(|g| g.resource != resource && g.subject != resource);
             }
+            Mutation::Grant {
+                grant,
+                remove: true,
+            } => self.grants.retain(|g| g != &grant),
             Mutation::Grant { grant, remove } => {
                 anyhow::ensure!(
                     ["User", "Group"].contains(&grant.subject.kind.as_str()),
@@ -617,6 +624,14 @@ mod fixes_4c {
         });
         assert!(s.decide(&check("oidc~bob", t.clone()))?.allowed);
         assert!(!s.decide(&check("oidc~bob", u.clone()))?.allowed);
+        // A legacy bad record can always be removed, even though it could not be added.
+        let legacy = s.grants.last().cloned().unwrap();
+        s.mutate(Mutation::Grant {
+            grant: legacy.clone(),
+            remove: true,
+        })?;
+        assert!(!s.grants.contains(&legacy));
+        s.grants.push(legacy);
         assert!(s.decide(&check("x\u{1}y\"\\", u.clone()))?.allowed);
         assert!(!s.decide(&check("x\u{1}y", u))?.allowed);
         Ok(())
