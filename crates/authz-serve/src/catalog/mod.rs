@@ -288,7 +288,12 @@ impl Gateway {
         if let Some(b) = body {
             req = req.json(b)
         }
-        self.bytes(req.send().await?).await
+        let response = req.send().await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            // Preserve only the status; never parse/forward an upstream error body.
+            return Ok((StatusCode::NOT_FOUND, Value::Null));
+        }
+        self.bytes(response).await
     }
     async fn identity(&self, headers: &axum::http::HeaderMap) -> Result<Identity> {
         ensure!(
@@ -561,12 +566,36 @@ impl Gateway {
                 "client-managed",
             )
             .await;
-        if route == Route::Config && upstream.is_err() {
+        let config_failed = route == Route::Config
+            && match &upstream {
+                Err(_) => true,
+                Ok((status, _)) => *status == StatusCode::NOT_FOUND,
+            };
+        if config_failed {
             self.refusal("catalog_config_upstream_refused", Some(&id))
                 .await?;
             eprintln!("catalog request refused: config_upstream_refused");
+            anyhow::bail!("config upstream refused");
         }
         let (status, data) = upstream?;
+        if status == StatusCode::NOT_FOUND {
+            self.refusal("catalog_not_found", Some(&id)).await?;
+            let kind = if route == Route::View {
+                "NoSuchViewException"
+            } else if path.contains("/tables/") || path.ends_with("/tables") {
+                "NoSuchTableException"
+            } else {
+                "NoSuchNamespaceException"
+            };
+            return Ok((
+                StatusCode::NOT_FOUND,
+                [("cache-control", "no-store")],
+                axum::Json(
+                    json!({"error":{"code":404,"type":kind,"message":"Catalog object not found"}}),
+                ),
+            )
+                .into_response());
+        }
         if let Some(warehouse) = config_warehouse {
             let prefix = data
                 .get("overrides")

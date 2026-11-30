@@ -45,6 +45,8 @@ def run(root, command, sql, post, env, binary, idp, record):
                 state['management_requests']=state.get('management_requests',0)+1
                 return self.reply({},503)  # No gateway request may reach management.
             if state['catalog_down']: return self.reply({},503)
+            if self.path.endswith('/views/missing'):
+                return self.reply({'config':{'s3.access-key-id':'NEVER-PUBLIC'},'error':'private upstream detail'},404)
             if self.path.startswith('/catalog/v1/config'):
                 if state.get('config_renamed'):return self.reply({},404)
                 from urllib.parse import urlsplit, parse_qs
@@ -156,6 +158,14 @@ def run(root, command, sql, post, env, binary, idp, record):
             finally:state.pop('config_prefix',None);state.pop('config_renamed',None);state.pop('config_bearer',None);state['profile_down']=False
             return {'static_project_name_uuid':'PASS','original_caller_jwt':True,'management_calls':0,'caller_query_not_forwarded':True,'wrong_prefix_denied':True,'rename_denied':True,'credential_fields':False}
         record('D04_config_bootstrap_is_keyless_and_uses_server_owned_warehouse',config_bootstrap)
+        def missing_view():
+            status,payload=request(path='/catalog/v1/'+W+'/namespaces/d2/views/missing')
+            assert status==404 and not has_credential(payload),(status,payload)
+            body=json.loads(payload)
+            assert body=={'error':{'code':404,'type':'NoSuchViewException','message':'Catalog object not found'}},body
+            assert b'private upstream detail' not in payload
+            return {'known_missing_view':404,'upstream_error_body_forwarded':False,'credential_fields':False}
+        record('D04_missing_view_is_sanitized_404_and_never_credential',missing_view)
         def identities():
             for overrides in ({'sub':'unknown'},{'azp':'sail-other'},{'aud':'other'},{'iss':'https://forged.test'},{'exp':int(time.time())-1}):no_credential(bearer=token(**overrides))
             no_credential(bearer=token()[:-8]+'tampered')

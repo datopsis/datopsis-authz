@@ -147,3 +147,13 @@ gateway. Requested duration in issuance audit is explicitly the reviewed target,
 not claimed as a per-request observation. [The mapping](phase-d-d2-profile-checks.md)
 details this accepted split. Local 38 regular Rust units, all 36 Python tests,
 clippy and targeted integration D1/D2 units pass; native evidence remains pending.
+
+The amd64 leg of [run 46376751846](https://github.com/datopsis/lakehouse-integration/actions/runs/46376751846)
+advanced past issuance and config bootstrap, then Trino's view-before-table
+probe hit a legitimate missing-view 404 that the gateway had mapped to 403.
+The correction preserves only that trusted upstream status on known routes,
+constructs a fixed keyless Iceberg 404 error, and audits before response; no
+upstream error bytes are forwarded and no issuance runs. Unknown routes and
+config rename remain refused. A native contract supplies a credential canary
+in the upstream 404 body and requires the sanitized NoSuchView response with
+no canary or private error detail. Full native D2 acceptance remains pending.

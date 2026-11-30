@@ -376,3 +376,10 @@ with alerts on failure. Production operators choose/document the check cadence;
 no <=5 s profile-drift detection guarantee is claimed. The gateway's R and
 residual credential bound remain based on fresh authorization and actual
 credential lifetime.
+
+Known, authenticated catalog routes preserve a sanitized 404 for absent views,
+tables or namespaces, with a fixed Iceberg error type and no upstream error
+bytes/headers. This permits Trino's view-before-table probe without treating
+absence as forbidden. No issuance is attempted for a 404, and refusal audit must
+commit first. Unknown routes remain refused; config absence/rename still returns
+a fixed audited refusal rather than an unbound prefix.
