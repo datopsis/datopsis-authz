@@ -138,3 +138,65 @@ edges in authz-serve: `base64 0.22.1` and `sha2 0.10.9`. No package, version,
 source, checksum or other edge changes. The lock SHA-256 in images.lock.json
 and the exact semantic baseline in check-sail-lock.py are refreshed together;
 all security gates continue to run against the shipped inventory.
+
+## Approved Parquet patch (2026-11-30)
+
+Coordinator approved `cargo update -p parquet --precise 58.4.2` for
+RUSTSEC-2026-0595, with only necessary Arrow-family patch updates. Exactly
+Parquet, arrow-array, arrow-buffer, arrow-data, arrow-ipc, arrow-schema and
+arrow-select change 58.4.1 -> 58.4.2. Only their versions/checksums change;
+all dependency edges, sources and other package records remain identical.
+The exact semantic lock baseline and raw Cargo.lock integrity hash are refreshed.
+The isolated-workspace verifier derives its reviewed identities from this exact
+lock; its checks are unchanged. The same finding existed in lakekeeper-authz
+and on #12, whose stack inherits this fix from D2. No SQLite, thrift or quick-xml
+refresh/exemption is included. Full patch-only Cargo.lock diff:
+
+```diff
+diff --git a/Cargo.lock b/Cargo.lock
+index 96e9778..099aaa9 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -222 +222 @@ name = "arrow-array"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -224 +224 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7b11eb61b95868592ad6edbd537465a6940eb3c81a875addecec24283301b267"
++checksum = "74304824ded12782d8977cf2bd6069644657e4af32ce27b91137cc3ec32be7e4"
+@@ -240 +240 @@ name = "arrow-buffer"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -242 +242 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "53ee609a07eb721c2e4a7669d7bb88e2106c560e7dec1219096fecf5eae356d1"
++checksum = "db1e172d319d6c06c36f6738c448c477202e88d2ee02bf9778391507060aa7f5"
+@@ -273 +273 @@ name = "arrow-data"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -275 +275 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "10791765e6927cdd8ace5bf0e51a69f38a1c3aded2db93561b003c332d02ee2a"
++checksum = "46e5e6926e8f3926795e49792034909be9e38cf16daf06e0754a598ddb65edf9"
+@@ -286 +286 @@ name = "arrow-ipc"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -288 +288 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "165051f1f996f19b50c4d2cdb7ed02ddd400d8d984b422bf6848507eee099c3d"
++checksum = "5f92a5b194d0d0d263e4f72f7ce3aed3749578a943efd954d7a1e2400987347b"
+@@ -313 +313 @@ name = "arrow-schema"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -315 +315 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8506ad465ebb9483bb6efa1e2e78a313549122c6dd67dc2f7087297b762eaede"
++checksum = "cd1edbca9214bc91c150c064aeb19f1600f807bdf6a1f90202fc8ef2bff452a5"
+@@ -319 +319 @@ name = "arrow-select"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -321 +321 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fd0f0a0d641356ae2df829af5d635ed9fb93fbeb0d39f3239487cb5fdb37a6ef"
++checksum = "7b8ec5029d5172a40e5a165f0d1bae144dcd68ce40807b29c80cc5216890049b"
+@@ -4375 +4375 @@ name = "parquet"
+-version = "58.4.1"
++version = "58.4.2"
+@@ -4377 +4377 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b967e8aa77dbc32719087ff91f0f100948a0a7e4c88609bd91b0ccf47e594d7e"
++checksum = "22a6d70bbb0492cb52202f786ef0435d763dbaa577d7658db929321cec7930b3"
+```

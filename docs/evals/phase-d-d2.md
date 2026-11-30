@@ -37,13 +37,15 @@ The initial Lakekeeper image gates remain red on both native CPUs:
 | Package | Finding | Gate |
 | --- | --- | --- |
 | quick-xml 0.40.1 | RUSTSEC-2026-0194 / 0195 | Shipped RustSec; owner wait decision |
-| parquet 58.4.1 | RUSTSEC-2026-0595 | Shipped RustSec; approved separate patch pending |
+| parquet 58.4.1 | RUSTSEC-2026-0595 | Shipped RustSec; patched after this run; requalification pending |
 | libsqlite3-sys 0.37.0 | RUSTSEC-2026-0459 | Shipped RustSec; reported to coordinator |
 | thrift 0.23.0 | CVE-2026-82458 | Grype / UBI gate; reported to coordinator |
 
 All four package versions/checksums are identical on #12. No exemption or
-unapproved refresh is applied. The approved Parquet patch will also fix the
-finding inherited by the #12 stack in this PR, including lakekeeper-authz.
+unapproved refresh is applied. The approved separate Parquet/Arrow 58.4.2 patch addresses the finding inherited
+by the #12 stack, including lakekeeper-authz. Its exact seven-package lock diff
+is in [the lock review](slice-4a-lock-review.md#approved-parquet-patch-2026-11-30);
+compilation and post-patch security gates require new native CI evidence.
 
 ## Real-storage qualification
 
