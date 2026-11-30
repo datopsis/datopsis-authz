@@ -324,3 +324,12 @@ the exact bound array form, with unchanged actions, table roots, conditions and
 statement inventory. The independent sanitized read-policy fixture is copied
 from that D1 evidence, changing only the bucket/UUID. Extra actions/resources or
 a missing prefix condition remain rejected by exact equality.
+
+Config bootstrap resolves the server-configured warehouse UUID through the
+private authenticated management endpoint, verifies the returned UUID, and
+encodes the canonical `project UUID/warehouse name` as one `warehouse` query
+parameter. The pinned Lakekeeper config API resolves names, not warehouse IDs.
+Caller query values are never forwarded. The sanitized returned config prefix
+must equal that configured UUID; missing/mismatched identity or management
+failure refuses the request. Config remains keyless and the original caller's
+JWT still authorizes the upstream config request.

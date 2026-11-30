@@ -44,9 +44,12 @@ def run(root, command, sql, post, env, binary, idp, record):
             if self.path.startswith('/management/'):
                 if state['profile_down']: return self.reply({},503)
                 assert self.headers.get('Authorization')=='Bearer management-token'
-                return self.reply({'storage-profile':{'type':'s3','flavor':'s3-compat','sts-enabled':True,'remote-signing-enabled':False,'sts-token-validity-seconds':900,'sts-endpoint':origin,'endpoint':'https://storage.test'}})
+                return self.reply({'warehouse-id':W,'project-id':W,'name':'contract-owned','storage-profile':{'type':'s3','flavor':'s3-compat','sts-enabled':True,'remote-signing-enabled':False,'sts-token-validity-seconds':900,'sts-endpoint':origin,'endpoint':'https://storage.test'}})
             if state['catalog_down']: return self.reply({},503)
-            if self.path.startswith('/catalog/v1/config'): return self.reply({'defaults':{'s3.access-key-id':'NEVER-PUBLIC'},'overrides':{'prefix':W,'uri':'https://private-catalog'}})
+            if self.path.startswith('/catalog/v1/config'):
+                from urllib.parse import urlsplit, parse_qs
+                assert parse_qs(urlsplit(self.path).query)=={'warehouse':[W+'/contract-owned']},'config needs server-owned project/name'
+                return self.reply({'defaults':{'s3.access-key-id':'NEVER-PUBLIC'},'overrides':{'prefix':state.get('config_prefix',W),'uri':'https://private-catalog'}})
             if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['delay'][0].set();state['delay'][1].wait(timeout=2)
             body={'metadata-location':ROOT+'/metadata/v1.json','metadata':{'table-uuid':T,'location':ROOT,'properties':{}}}
@@ -126,6 +129,16 @@ def run(root, command, sql, post, env, binary, idp, record):
             count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
+        def config_bootstrap():
+            status,payload=request(path='/catalog/v1/config?warehouse=https://untrusted.test');body=json.loads(payload)
+            assert status==200 and body=={'defaults':{},'overrides':{'prefix':W}},(status,body)
+            state['config_prefix']=T
+            try:
+                status,payload=request(path='/catalog/v1/config')
+                assert status==403 and not has_credential(payload),(status,payload)
+            finally:state.pop('config_prefix')
+            return {'server_owned_project_name':'PASS','caller_query_not_forwarded':True,'wrong_prefix_denied':True,'credential_fields':False}
+        record('D04_config_bootstrap_is_keyless_and_uses_server_owned_warehouse',config_bootstrap)
         def identities():
             for overrides in ({'sub':'unknown'},{'azp':'sail-other'},{'aud':'other'},{'iss':'https://forged.test'},{'exp':int(time.time())-1}):no_credential(bearer=token(**overrides))
             no_credential(bearer=token()[:-8]+'tampered')

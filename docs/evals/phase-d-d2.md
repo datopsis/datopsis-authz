@@ -98,3 +98,19 @@ Post-Parquet source run 46362542716 completed on both native CPUs: all 30 serve
 adversarial cases (including the exact schema correction and D2 contracts),
 C1–C8, S2/S3 and the 11 slice 4c engine cases passed. Shipped-image RustSec no
 longer reports Parquet. Only the known SQLite/quick-xml/thrift gates remain red.
+
+## Real issuance control and config bootstrap
+
+[Real D2 run 46372042625](https://github.com/datopsis/lakehouse-integration/actions/runs/46372042625),
+source `f3c6777`, passed its initial credential issuance control on both native
+CPUs after the bound-policy representation correction. The next required case
+failed during Trino's config bootstrap, before private-listener assertions ran.
+The pinned Lakekeeper config implementation resolves `warehouse` as a name
+(optionally prefixed by project UUID); the gateway sent its configured warehouse
+UUID as that name. The correction resolves the canonical project/name via
+private management, checks the warehouse UUID, encodes a single query parameter,
+and requires the returned keyless prefix to equal that UUID. A native contract
+models name-based resolution and rejects a mismatched prefix while ignoring
+caller query substitution; the unit covers malformed identities and query
+encoding. Real client-network proof, storage cases and performance numbers
+remain unverified until a new native run completes.

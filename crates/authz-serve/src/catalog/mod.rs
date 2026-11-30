@@ -149,6 +149,26 @@ fn https(url: &str) -> Result<()> {
     );
     Ok(())
 }
+fn config_path(warehouse: &str, record: &Value) -> Result<String> {
+    ensure!(
+        record["warehouse-id"] == warehouse,
+        "warehouse identity mismatch"
+    );
+    let project = record["project-id"]
+        .as_str()
+        .context("missing project UUID")?;
+    let name = record["name"].as_str().context("missing warehouse name")?;
+    ensure!(
+        authz_core::catalog::uuid(project) && !name.is_empty() && !name.contains('/'),
+        "invalid warehouse identity"
+    );
+    // Lakekeeper's config argument is project UUID/name, not warehouse UUID.
+    // Only trusted management metadata supplies it; no caller query is relayed.
+    let mut url = reqwest::Url::parse("https://catalog.invalid/catalog/v1/config")?;
+    url.query_pairs_mut()
+        .append_pair("warehouse", &format!("{project}/{name}"));
+    Ok(format!("{}?{}", url.path(), url.query().unwrap()))
+}
 impl Config {
     fn validate(&self) -> Result<()> {
         for url in [
@@ -358,7 +378,7 @@ impl Gateway {
         );
         Ok(g)
     }
-    async fn profile(&self, warehouse: &str) -> Result<Value> {
+    async fn warehouse(&self, warehouse: &str) -> Result<Value> {
         ensure!(
             self.cfg.warehouses.contains_key(warehouse),
             "unknown warehouse"
@@ -372,6 +392,14 @@ impl Gateway {
                 Some(std::fs::read_to_string(&self.management_token_file)?.trim()),
             )
             .await?;
+        ensure!(
+            b["warehouse-id"] == warehouse,
+            "warehouse identity mismatch"
+        );
+        Ok(b)
+    }
+    async fn profile(&self, warehouse: &str) -> Result<Value> {
+        let b = self.warehouse(warehouse).await?;
         let p = b
             .get("storage-profile")
             .context("missing storage profile")?;
@@ -530,6 +558,7 @@ impl Gateway {
         }
         let mut upstream_path = path.clone();
         // Config selects only a server-approved warehouse; don't relay caller URLs.
+        let mut config_warehouse = None;
         if route == Route::Config {
             let w = self
                 .cfg
@@ -537,7 +566,9 @@ impl Gateway {
                 .keys()
                 .next()
                 .context("missing warehouse")?;
-            upstream_path = format!("{path}?warehouse={w}");
+            let record = self.warehouse(w).await?;
+            upstream_path = config_path(w, &record)?;
+            config_warehouse = Some(w);
         }
         // Lakekeeper ignores client-managed on /credentials. Never call that
         // endpoint before eligibility, clock and lifetime-profile validation.
@@ -561,6 +592,12 @@ impl Gateway {
             )
             .await?;
         let mut public = public_response(route, &data)?;
+        if let Some(warehouse) = config_warehouse {
+            ensure!(
+                public["overrides"]["prefix"] == *warehouse,
+                "config prefix mismatch"
+            );
+        }
         if route.issuance() {
             let outcome = self
                 .issue(
@@ -981,6 +1018,32 @@ pub async fn run() -> Result<()> {
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+    #[test]
+    fn d04_config_uses_trusted_warehouse_name_and_exact_uuid_binding() {
+        let warehouse = "00000000-0000-0000-0000-000000000001";
+        let project = "00000000-0000-0000-0000-000000000002";
+        let mut record = json!({"warehouse-id":warehouse,"project-id":project,"name":"phase d?&warehouse=other"});
+        let path = config_path(warehouse, &record).unwrap();
+        let url = reqwest::Url::parse(&format!("https://catalog.invalid{path}")).unwrap();
+        assert_eq!(url.path(), "/catalog/v1/config");
+        assert_eq!(
+            url.query_pairs().collect::<Vec<_>>(),
+            vec![(
+                "warehouse".into(),
+                format!("{project}/phase d?&warehouse=other").into()
+            )]
+        );
+        record["warehouse-id"] = project.into();
+        assert!(config_path(warehouse, &record).is_err());
+        record["warehouse-id"] = warehouse.into();
+        record["project-id"] = "unknown".into();
+        assert!(config_path(warehouse, &record).is_err());
+        record["project-id"] = project.into();
+        for name in ["", "other/name"] {
+            record["name"] = name.into();
+            assert!(config_path(warehouse, &record).is_err());
+        }
+    }
     #[test]
     fn d06_refusal_diagnostics_never_copy_arbitrary_error_data() {
         let error = anyhow::anyhow!("secret credential or upstream response")
