@@ -1,0 +1,58 @@
+# Phase D2 evidence
+
+Status: **not qualified**. Source PR #14 is stacked on #12; the separate
+[integration PR #31](https://github.com/datopsis/lakehouse-integration/pull/31)
+contains the on-demand real-storage profile and topology. The gateway's design,
+owner/runtime login split, route inventory and production limits are in
+[CATALOG-GATEWAY.md](../CATALOG-GATEWAY.md).
+
+## Initial source qualification
+
+[Run 46353789124](https://github.com/datopsis/datopsis-authz/actions/runs/46353789124)
+tested source `2223cfd03745db8775e0ef4957cbe0d5f47d6ddd`.
+
+| Evidence | amd64 | arm64 |
+| --- | --- | --- |
+| Hardened image build, inventories and TLS smoke | PASS | PASS |
+| C1–C8 | PASS | Pending |
+| Trino S2 and Sail S3 | PASS | Pending |
+| D2 mocked-catalog gateway contracts | PASS | Pending |
+| Slice 4c engine runtime (11 cases) | PASS | Pending |
+| Serve adversarial harness | 29 PASS, 1 FAIL | Pending |
+
+The serve failure is `sql_injection_strings_are_inert`: its exact table inventory
+still expected two tables after D2 added `authz_credential_issuance`. Its hostile
+values were preserved verbatim and all three tables survived. The correction
+requires exactly those three tables and retains both original injection checks;
+native rerun evidence is required.
+
+The D2 contracts use the shipped gateway and serve binaries, TLS PostgreSQL and
+mocked identity/catalog dependencies. Their pass is not evidence of real
+storage expiry, engine credential use or client-network bypass refusal.
+
+## Dependency gates
+
+The initial amd64 Lakekeeper image gates remain red:
+
+| Package | Finding | Gate |
+| --- | --- | --- |
+| quick-xml 0.40.1 | RUSTSEC-2026-0194 / 0195 | Shipped RustSec; owner wait decision |
+| parquet 58.4.1 | RUSTSEC-2026-0595 | Shipped RustSec; approved separate patch pending |
+| libsqlite3-sys 0.37.0 | RUSTSEC-2026-0459 | Shipped RustSec; reported to coordinator |
+| thrift 0.23.0 | CVE-2026-82458 | Grype / UBI gate; reported to coordinator |
+
+All four package versions/checksums are identical on #12. No exemption or
+unapproved refresh is applied. The approved Parquet patch will also fix the
+finding inherited by the #12 stack in this PR, including lakekeeper-authz.
+
+## Real-storage qualification
+
+[Integration run 46353926724](https://github.com/datopsis/lakehouse-integration/actions/runs/46353926724)
+passed exact image provenance, authenticated setup and fixture seeding on both
+CPUs, then failed its first issuance valid control: keyless metadata was returned.
+All six D2 cases remain blocked; no latency, throughput, cache-session or STS-call
+measurements were reached. The stored endpoint was `https://s3:8333/`, whereas
+the gateway fixture pinned `https://s3:8333`. The integration correction pins
+the exact stored value after checking the intended service; strict gateway
+comparisons are unchanged. A new native run must establish successful issuance
+and the full secure-behavior cases before any D2 acceptance claim.

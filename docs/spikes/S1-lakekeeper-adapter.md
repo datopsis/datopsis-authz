@@ -3,6 +3,12 @@
 Status: **spike complete; trait/build feasibility PASS; full acceptance FAIL on both CPUs. No MVP go decision.** Working name: datopsis-authz.
 This is a bounded feasibility spike, not production qualification.
 
+Phase D2 adds a `catalog-gateway` role in the same authz program before the
+unpatched Lakekeeper adapter. Its current architecture, native evidence and
+qualification limits are tracked in [the D2 evaluation](../evals/phase-d-d2.md)
+and [gateway design](../CATALOG-GATEWAY.md); the historical spike results below
+retain their original scope.
+
 ## Inputs and binding decisions
 
 - [Platform plan R1–R11](https://github.com/datopsis/lakehouse-integration/blob/e8379a528bf413c05aad49e56bc8cd507b5e077a/docs/AUTHZ-PLATFORM-PLAN.md),
