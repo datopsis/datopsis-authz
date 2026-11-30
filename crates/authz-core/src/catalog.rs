@@ -29,6 +29,13 @@ pub struct CatalogTable {
     /// Conservative durable high-water mark, including undelivered responses.
     pub latest_direct_expiry: u64,
 }
+impl CatalogTable {
+    pub fn may_vend_direct(&self) -> bool {
+        self.classification == Classification::DirectAllowed
+            && self.rule_state == RuleState::Effective
+            && self.drain_until == 0
+    }
+}
 pub fn uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(i, b)| {
@@ -181,6 +188,10 @@ mod tests {
     #[test]
     fn d06_new_mask_is_pending_and_immediately_prohibits_direct_credentials() {
         let mut s = table();
+        assert!(s.catalog[ID].may_vend_direct());
+        s.catalog.get_mut(ID).unwrap().rule_state = RuleState::Pending;
+        assert!(!s.catalog[ID].may_vend_direct());
+        s.catalog.get_mut(ID).unwrap().rule_state = RuleState::Effective;
         s.catalog.get_mut(ID).unwrap().latest_direct_expiry = 1000;
         s.mutate(Mutation::BindTrino {
             name: vec!["iceberg".into(), "ns".into(), "table".into()],

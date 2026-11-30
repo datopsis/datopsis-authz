@@ -3,7 +3,19 @@ import hashlib
 from pathlib import Path
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
+from http.client import IncompleteRead
+from urllib.request import HTTPRedirectHandler, build_opener
+
+
+class HTTPSRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.startswith('https://'):
+            raise ValueError('HTTPS redirect required')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def open_https(url, timeout):
+    return build_opener(HTTPSRedirects()).open(url, timeout=timeout)
 
 
 def verified(data, item, length=None):
@@ -15,7 +27,7 @@ def verified(data, item, length=None):
     return data
 
 
-def download(item, path, *, open_url=urlopen, sleep=time.sleep):
+def download(item, path, *, open_url=open_https, sleep=time.sleep):
     path = Path(path)
     if path.exists():
         data = path.read_bytes()
@@ -51,7 +63,7 @@ def download(item, path, *, open_url=urlopen, sleep=time.sleep):
                     delay = max(delay, parsedate_to_datetime(retry).timestamp() - time.time())
                 if delay > 120:
                     raise
-        except (URLError, ConnectionError, TimeoutError):
+        except (URLError, ConnectionError, TimeoutError, IncompleteRead):
             if attempt == 2:
                 raise
             delay = 2 ** attempt

@@ -374,8 +374,11 @@ impl Gateway {
             "location not owned by table UUID"
         );
         ensure!(
-            !store.restricted(table) && binding.classification == Classification::DirectAllowed
-                || id.enforcing,
+            binding.classification != Classification::DirectAllowed || binding.may_vend_direct(),
+            "inconsistent classification state"
+        );
+        ensure!(
+            !store.restricted(table) && binding.may_vend_direct() || id.enforcing,
             "protected direct table"
         );
         let allow = |action: &str| -> Result<bool> {

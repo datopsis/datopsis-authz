@@ -14,7 +14,7 @@ spec.loader.exec_module(m)
 
 class DownloadSecureBehaviour(unittest.TestCase):
     def test_transient_errors_retry_with_backoff_then_verify_size_and_digest(self):
-        for failure in [URLError('connection'), TimeoutError(), ConnectionResetError(), HTTPError('https://x',429,'busy',{},None), HTTPError('https://x',500,'failed',{},None), HTTPError('https://x',503,'failed',{},None)]:
+        for failure in [__import__('http.client', fromlist=['IncompleteRead']).IncompleteRead(b'partial',3), URLError('connection'), TimeoutError(), ConnectionResetError(), HTTPError('https://x',429,'busy',{},None), HTTPError('https://x',500,'failed',{},None), HTTPError('https://x',503,'failed',{},None)]:
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
                 item={'url':'https://x','size':3,'sha256':hashlib.sha256(b'abc').hexdigest()}
                 open_url=Mock(side_effect=[failure,io.BytesIO(b'abc')]);sleep=Mock()
@@ -49,3 +49,14 @@ class ClockCollector(unittest.TestCase):
             for slot,value in [(13,'Not synchronised'),(3,'90'),(4,'3'),(10,'NaN'),(2,'0'),(3,'NaN'),(0,'7F7F0101')]:
                 bad=fields.copy();bad[slot]=value
                 with self.subTest(slot=slot),self.assertRaises(ValueError):clock.bounds(','.join(bad))
+
+
+class HTTPSOnlyInputs(unittest.TestCase):
+    def test_https_redirect_cannot_downgrade_before_request_is_sent(self):
+        from urllib.request import Request
+        handler=m.HTTPSRedirects()
+        request=Request('https://publisher.test/input')
+        with self.assertRaises(ValueError):
+            handler.redirect_request(request,None,302,'redirect',{},'http://publisher.test/input')
+        redirected=handler.redirect_request(request,None,302,'redirect',{},'https://publisher.test/new')
+        self.assertEqual(redirected.full_url,'https://publisher.test/new')
