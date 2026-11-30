@@ -1,0 +1,235 @@
+# Catalog gateway: Phase D slice D2 design
+
+Status: **proposal for coordinator review; implementation not started**.
+Stacked on [authz #12](https://github.com/datopsis/datopsis-authz/pull/12),
+`42276dd6ad2b6518960acf96a52d1e4f204f958a`; PR target is main.
+Scope: STS credential vending. No new dependencies proposed. Lakekeeper stays
+unpatched; token broker and engine bypass qualification are separate slices.
+
+Inputs read: [Phase D plan, section 9](https://github.com/datopsis/lakehouse-integration/blob/7700ea91e2b640fdb428d655c9f6917b5951a521/docs/PHASE-D-PLAN.md#9-owner-decisions-2026-11-29)
+and [merged D1 evidence/inventory](https://github.com/datopsis/lakehouse-integration/blob/d896be3/docs/evals/phase-d-d1.md).
+Qualification uses branch-only SeaweedFS 4.55 pin
+`a4d465832872ef47e29e58d6bcda54ff751007c8`; all other pins remain as on #12.
+Nothing here authorizes main-path vending or claims D2 acceptance.
+
+## Boundary and route inventory
+
+Add `catalog-gateway` to the existing authz binary, following the Sail role
+pattern. All clients, including Trino and each Sail team, reach Lakekeeper's
+catalog through this gateway over verified TLS. Lakekeeper's listener and
+management API remain private to trusted infrastructure; no client can bypass
+the gateway. Keep catalog authentication/authorization in Lakekeeper as well.
+The gateway forwards the original verified bearer identity, never a privileged
+replacement identity. Disable redirects, shared HTTP response caches and body
+logging; bound request/response size, timeouts and concurrent requests.
+
+The pinned Lakekeeper is `a8e013b30e99e5a184486fe166c3ffb3781a7c36`.
+Paths below are relative to `/catalog/v1`, with
+`N=/{prefix}/namespaces/{namespace}` and `T=N/tables/{table}`.
+The actual config route is `/catalog/v1/config?warehouse=...`, not a route
+under the warehouse prefix. Source:
+[tables](https://github.com/lakekeeper/lakekeeper/blob/a8e013b30e99e5a184486fe166c3ffb3781a7c36/crates/lakekeeper/src/api/iceberg/v1/tables.rs),
+[views](https://github.com/lakekeeper/lakekeeper/blob/a8e013b30e99e5a184486fe166c3ffb3781a7c36/crates/lakekeeper/src/api/iceberg/v1/views.rs),
+[config](https://github.com/lakekeeper/lakekeeper/blob/a8e013b30e99e5a184486fe166c3ffb3781a7c36/crates/lakekeeper/src/api/iceberg/v1/config.rs),
+[router mounts](https://github.com/lakekeeper/lakekeeper/blob/a8e013b30e99e5a184486fe166c3ffb3781a7c36/crates/lakekeeper/src/api/router.rs),
+[generic tables](https://github.com/lakekeeper/lakekeeper/blob/a8e013b30e99e5a184486fe166c3ffb3781a7c36/crates/lakekeeper/src/api/data/v1/generic_tables/mod.rs).
+
+| Method/path | Pinned behavior | D2 gateway behavior |
+| --- | --- | --- |
+| GET `/config` | No credentials today; defaults/overrides configure clients | Rebuild allowed nonsecret config; never emit credential properties, alternate catalog URI or signing endpoint |
+| GET `T` | Read or ReadWriteDelete, including absent delegation header | Metadata without credentials if metadata access is allowed but issuance is denied; otherwise return only a validated eligible credential envelope |
+| GET `T/credentials` | Same scopes; ignores `client-managed`; refresh uses this endpoint | Fresh issuance decision every time; denied issuance returns no credential |
+| POST `N/tables` | Create/stage-create; namespace check, always ReadWriteDelete | Direct callers cannot choose an external/custom location. Verify generated UUID/root, initialize classification conservatively, then decide; unknown stays keyless |
+| POST `N/register` | Namespace check, always ReadWriteDelete; ignores delegation | Refuse all direct-client register in D2, including another table's location. Trusted administrative register remains keyless and cannot initialize `direct_allowed` from client properties |
+| GET `N/views/{view}` | View-location Read credentials | Strip credentials; no table classification means no issuance |
+| POST `N/views` | View creation can return Read credentials | Strip credentials |
+| POST `N/views/{view}` | View commit can return credentials | Strip credentials |
+| Generic-table routes | Mounted separately under `/lakekeeper/v1` | Deny this API in D2, including create, load and `/credentials`; no proxy escape |
+| Other known catalog methods | Namespace/list, table commit, transaction commit, rename/drop, view rename/drop, HEAD, metrics | Explicit method/path and response schema allowlist; never credentials |
+| Signer, OAuth, management, debug and unknown paths/methods | Separate APIs or non-vending functions | Not proxied; no redirect to a private endpoint |
+
+Generic paths denied explicitly: GET/POST
+`/lakekeeper/v1/{prefix}/namespaces/{namespace}/generic-tables`,
+GET/DELETE the same plus `/{table}`, GET the same plus
+`/{table}/credentials`, and POST `/{prefix}/generic-tables/rename`.
+Any unlisted method there also denies. There is no separate refresh method in
+the pinned table API: refresh is GET `T/credentials`; aliases are unknown routes.
+
+Do not depend on delegation headers for security: D1 proved omitted headers
+vend, `remote-signing` falls back to vending, and register ignores
+`client-managed`. Strip caller identity override headers. Reject ambiguous path
+encodings and duplicate security-relevant headers/JSON keys. Buffer upstream
+responses, including errors, and construct public responses from typed allowed
+fields; never blindly relay `config`, `storage-credentials`, defaults/overrides,
+headers or error bodies. Preserve only validated nonsecret configuration.
+Emit `Cache-Control: no-store` on public responses. A source-pin inventory test
+must enumerate every route above, compare the implementation manifest with the
+reviewed pinned source inventory, and fail on an uncovered issuance route.
+
+## Decision and delivery flow
+
+1. Validate token signature, issuer, audience, expiry and authenticated client
+   binding with the existing verified-JWKS pattern. Resolve current groups via
+   the existing live membership path (250 ms cache, no stale-on-error). Bind
+   client/team/principal on the server; headers and token group claims cannot
+   select them. Unknown identity denies issuance.
+2. Resolve canonical table UUID, warehouse and location from trusted catalog
+   metadata, never the name or request properties alone. The credentials
+   endpoint needs a keyless metadata lookup. Require exact UUID/location-version
+   agreement through final delivery; missing metadata denies.
+3. Check ordinary Cedar permissions and whole-table classification across all
+   applicable/inherited filters, masks and restrictive tags. Missing/unsupported
+   rule information is unknown. `direct_allowed` needs a complete server-side
+   derivation, not an administrator flag overriding existing restrictions.
+4. Request credentials through the provider interface below. Validate scope and
+   lifetime. Read permission cannot receive a write session. Existing credentials
+   cannot be narrowed by editing JSON properties: either accept the exact
+   authorized Lakekeeper scope or remove the entire credential. ReadWriteDelete
+   requires explicit permission for its full operation set; otherwise deny.
+5. In a final database transaction, lock the policy/classification serialization
+   row used by every mutation; recheck revision, UUID/location, classification,
+   token/clock validity and live authorization freshness. If upstream work made
+   the live result stale, resolve again before finalization or refuse. No allow
+   decision cache. Keep a bounded final-decision-to-response deadline within R.
+6. Append issuance audit and commit before any credential bytes leave. A failed
+   commit means no credential. Treat every committed issuance as delivered for
+   draining even if the connection subsequently fails. Bound buffered delivery;
+   on deadline discard the response. Refresh repeats all steps.
+
+Only an explicitly configured isolated Trino connector binding (issuer, subject,
+audience and authenticated client, plus the private deployment path) may be
+eligible for `enforcing_engine_only`; subject text or `X-Client: trino` is
+insufficient. Deny this exception by default until isolation is configured and
+D3 bypass qualification passes. D2 tests enforce the distinction with verified
+identity controls and forged-header/token negatives. Sail/PyIceberg are direct.
+
+Canonical roots must be disjoint and warehouse-owned, with no traversal,
+prefix-sibling, relocation or cross-table overlap. Validate referenced metadata,
+data and delete-file locations before eligibility; layouts whose containment
+cannot be established stay keyless. A create can succeed without credentials;
+catalog side effects cannot be rolled back by refusing a response. Rename,
+drop/recreate, register and relocation invalidate bindings before reuse; compare
+UUIDs and location versions again, including after catalog mutations.
+
+## Durable state and restrict-first ordering
+
+Use a new owner-run migration `0003_catalog_gateway.sql`; runtime roles run no
+DDL. Extend `authz_state.graph` with serde-defaulted, versioned maps keyed by
+table UUID: classification and derivation revision, warehouse/root/location
+version, rule state (`pending`, `draining`, `effective`) and drain deadline.
+Include a monotonic policy revision in the same serialized state. Existing
+grant/filter/mask mutations must use this protocol, including inherited rules;
+there must be no alternate write path that leaves classification stale.
+
+A restriction mutation atomically increments revision, marks affected tables
+`enforcing_engine_only` and records `pending`, denying direct issuance at that
+commit. A subsequent locked transaction reads the latest durably recorded
+direct expiry and records `draining` with deadline `max(expiry) + 5 s` (or now
+if no prior issuance). After the deadline, a locked transition makes the rule
+`effective`. Restart/retry is idempotent; absent clock health prevents activation.
+Drain status does not claim admitted operations have settled. Explanations must
+disclose that already admitted work/copied data are outside the expiry bound.
+Removing a rule never relaxes eligibility until a complete recomputation proves
+no other restriction applies.
+
+Final issuance and restriction publication share the existing singleton
+`SELECT ... FOR UPDATE` lock. If issuance wins, its expiry is included in the
+drain; if restriction wins, issuance fails its revision/classification recheck.
+Never hold a database lock across an unbounded upstream request. Expose revision,
+classification, rule state and deadline in admin API, explanations and audit.
+
+Add an append-only `authz_credential_issuance` table and index on
+`(table_uuid, expires_at)` for durable expiry accounting. Columns: issuance ID,
+server timestamp, table UUID, warehouse/location version, canonical root,
+scope, principal, authenticated client/team, direct-or-enforcing identity kind,
+policy/classification revisions, correlation ID, route, provider, requested
+duration, issued-at and expiry, clock evidence ID, and a one-way access-key ID
+fingerprint for shared-session correlation. Never store credentials, raw access
+key IDs, bearer/session tokens or authorization headers. Audit refusals and
+state transitions through `authz_audit` with sanitized reasons/status/deadline.
+
+`migrate` owns all tables/triggers and grants runtime only state SELECT/UPDATE
+and audit/issuance SELECT/INSERT. Extend #12's privilege checks to the new table:
+refuse owner/superuser/BYPASSRLS/CREATEROLE, writable audit or schema CREATE;
+append-only trigger and no UPDATE/DELETE/TRUNCATE on issuance. Check inherited
+privileges as well. No secrets in graph, audit or artifacts.
+
+## Lifetime, dependencies and fail-closed behavior
+
+Require trusted, fresh clock-health evidence for gateway/catalog/STS/storage,
+with maximum lag S <= 5 s; a configured assertion without measured evidence is
+insufficient. Qualification supplies bounded observations, timestamps and
+evidence age; production needs the same authenticated health input. Unknown,
+stale or out-of-bound health means no issuance. Enforce requested duration 900 s
+through the actual private warehouse profile (`sts-token-validity-seconds=900`,
+STS on, remote signing off); verify profile/version before and after acquisition.
+Profile changes invalidate in-flight decisions. Public clients cannot change it.
+
+Check returned issued-at/expiry and all expiration fields agree and show total
+lifetime <= 900 s, not merely remaining lifetime <= 900 s. Shared cached sessions
+may have 450–900 s remaining. Reject expired/missing/opaque/inconsistent expiry,
+longer lifetimes, unexpected/static credentials, wrong prefix and broader scopes.
+Trust the verified TLS Lakekeeper source, not unsigned client-supplied token
+claims. If the pinned provider cannot supply enough evidence for an invariant,
+deny rather than assume it. No new STS policy issuer is implemented in D2.
+
+| Failure/condition | Public credential result |
+| --- | --- |
+| Unknown route, schema, classification, UUID, location or scope | None |
+| Denied/wrong-team/forged/expired identity; protected direct table | None |
+| Authz, IdP/JWKS, database, audit or clock outage/stale evidence | None; sanitized refusal |
+| Lakekeeper/STS failure, malformed response, unsafe profile/lifetime | None |
+| Restriction or location revision changes during refresh | None; retry requires a new decision |
+| Register from any direct client, including allowed namespace | Refused before forwarding |
+| Issuance audit failure after catalog create | No credential; operation may already exist |
+
+R <= 5 s is measured from acknowledged grant/live-group revocation to refusal
+of new issuance, including refresh and in-flight requests. No retry may use a
+stale decision. With L=900 s and S<=5 s the residual bound is R+L+S<=910 s for
+new storage requests, conditional on healthy clocks. Old credentials are not
+recalled by refresh refusal; admitted work can finish later.
+
+## Provider seam, measurements and acceptance
+
+Introduce an internal `CredentialProvider` interface: validated identity,
+canonical UUID/root, authorized operation scope, revision, correlation ID and
+900 s request in; secret-bearing envelope plus verifiable scope/profile/lifetime
+evidence out. Secrets have no Debug/Serialize logging path. D2 implements only
+`LakekeeperVended`; gateway owns eligibility, final revalidation, public response
+construction and durable delivery accounting. Future B disables Lakekeeper
+vending and implements per-user STS/session-policy generation behind this seam;
+it is separately reviewed, not part of this implementation or token broker.
+
+Keep Lakekeeper's default shared table+permission sessions. In the on-demand
+qualification fixture compare cache-on with
+`LAKEKEEPER__CACHE__STC__ENABLED=false`: identical two principals, tables, scopes,
+warm/cold order and request counts; include refresh. Report sample count,
+latency p50/p95/max and actual STS calls per load/second, separately per native
+CPU, with sanitized session fingerprints. Cache-off gives a fresh session per
+issuance, not stable per-user cached sessions and not implementation B. Record
+numbers from CI only; no estimates presented as measurements.
+
+Required existing `lint`/`test` jobs gain lightweight contracts and deterministic
+mocked upstream/clock race tests. D04 enumerates the complete issuance manifest,
+every identity/classification negative and a valid control, with each delegation
+variant and response form. D05 covers expired/tampered credentials/policy/token
+and valid controls. D06 covers refresh, grant/live-group revocation, all dependency
+and audit outages, clock failure and concurrent restriction/refresh in both lock
+orders. Include another-table register, view/generic/config leakage, oversized
+responses and owner/runtime privilege checks. No live destructive tests.
+
+Real STS expiry/residual timing and cache measurements belong in the existing
+nightly/on-demand T13 path, identical assertions on native amd64/arm64; coordinate
+its integration profile/pin change separately. Preserve C1–C8, S1–S3, all slice
+4c assertions, MSRV and all image/security gates. Initialize unattempted cases
+BLOCKED; unit/compile passes never count as native D acceptance. Also repair
+existing artifact retry gaps during implementation: at most three attempts with
+backoff for connection/timeout/429/5xx only, size+SHA-256 validation on each
+attempt, mocked-network tests, no mirror or other-4xx retries.
+
+Architecture follow-up in lakehouse-integration `docs/diagrams/`: show every
+catalog client through the gateway, private Lakekeeper/management/vendor path,
+verified enforcing Trino identity, clock-health input and durable issuance audit;
+keep B and token broker labelled future. Update this repo's architecture/spike
+record with implementation/evidence. No architecture runtime change in this
+design-only commit. Coordinator OK is required before implementation.
