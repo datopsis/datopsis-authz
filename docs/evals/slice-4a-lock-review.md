@@ -128,3 +128,13 @@ The authz-only derived build lock may prune unreachable packages/edges only,
 with integrity validation before `--locked --offline` compilation. SQLx's facade
 reexports the exact core/Postgres functions/types now imported directly; no
 SQL/transaction/migration/TLS/JSON or catalog code is changed.
+
+## D2 approved edge-only refresh (2026-11-30)
+
+Coordinator approved direct `base64 =0.22.1` (alloc, defaults off) and
+`sha2 =0.10.9` (defaults off) in authz-serve for strict token decoding and
+attribution fingerprints. The full Cargo.lock diff is two added dependency
+edges in authz-serve: `base64 0.22.1` and `sha2 0.10.9`. No package, version,
+source, checksum or other edge changes. The lock SHA-256 in images.lock.json
+and the exact semantic baseline in check-sail-lock.py are refreshed together;
+all security gates continue to run against the shipped inventory.

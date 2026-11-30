@@ -79,6 +79,7 @@ pub struct Grant {
     pub access: String,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Store {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub catalog: BTreeMap<String, catalog::CatalogTable>,
@@ -93,6 +94,7 @@ pub struct Store {
     pub regions: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrinoBinding {
     pub resource: Resource,
     pub region_column: Option<String>,
@@ -254,8 +256,15 @@ impl Store {
                 parent,
                 owner,
             } => {
-                // Catalog hierarchy changes invalidate location/eligibility bindings.
-                self.invalidate_catalog();
+                // Changing an existing hierarchy edge invalidates eligibility;
+                // adding an unrelated new table cannot stale another table's rules.
+                if self
+                    .parents
+                    .get(&resource.key())
+                    .is_some_and(|(_, previous)| previous != &parent)
+                {
+                    self.invalidate_catalog();
+                }
                 let allowed_parent = match resource.kind.as_str() {
                     "Server" => None,
                     "Project" => Some(&["Server"][..]),

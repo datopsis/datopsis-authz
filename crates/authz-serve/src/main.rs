@@ -300,6 +300,20 @@ async fn mutate(
     app.db.mutate(m).await.map_err(unavailable)?;
     Ok(StatusCode::NO_CONTENT)
 }
+async fn catalog_explain(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(resource): Json<authz_core::Resource>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    authenticate_admin(&headers)?;
+    if resource.kind != "Table" || !authz_core::catalog::uuid(&resource.id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let store = app.db.snapshot().await.map_err(unavailable)?;
+    Ok(Json(
+        serde_json::json!({"table_uuid":resource.id,"state":store.catalog.get(&resource.id),"unknown_denies_direct":!store.catalog.contains_key(&resource.id)}),
+    ))
+}
 async fn catalog_reconcile(
     State(app): State<App>,
     headers: HeaderMap,
@@ -497,6 +511,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/mutate", post(mutate))
         .route("/snapshot", post(snapshot))
         .route("/catalog/reconcile", post(catalog_reconcile))
+        .route("/catalog/explain", post(catalog_explain))
         .with_state(app);
     axum_server::bind_rustls(
         std::env::var("AUTHZ_LISTEN")

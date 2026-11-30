@@ -17,6 +17,7 @@ pub enum RuleState {
     Effective,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CatalogTable {
     #[serde(default)]
     pub policy_revision: u64,

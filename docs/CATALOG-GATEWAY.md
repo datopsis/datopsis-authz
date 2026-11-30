@@ -1,9 +1,9 @@
 # Catalog gateway: Phase D slice D2 design
 
-Status: **proposal for coordinator review; implementation not started**.
+Status: **design approved; implementation undergoing native qualification**.
 Stacked on [authz #12](https://github.com/datopsis/datopsis-authz/pull/12),
 `42276dd6ad2b6518960acf96a52d1e4f204f958a`; PR target is main.
-Scope: STS credential vending. No new dependencies proposed. Lakekeeper stays
+Scope: STS credential vending. Only coordinator-approved existing dependency edges. Lakekeeper stays
 unpatched; token broker and engine bypass qualification are separate slices.
 
 Inputs read: [Phase D plan, section 9](https://github.com/datopsis/lakehouse-integration/blob/7700ea91e2b640fdb428d655c9f6917b5951a521/docs/PHASE-D-PLAN.md#9-owner-decisions-2026-11-29)
@@ -232,7 +232,7 @@ catalog client through the gateway, private Lakekeeper/management/vendor path,
 verified enforcing Trino identity, clock-health input and durable issuance audit;
 keep B and token broker labelled future. Update this repo's architecture/spike
 record with implementation/evidence. No architecture runtime change in this
-design-only commit. Coordinator OK is required before implementation.
+design-only commit. Coordinator OK was recorded before implementation.
 
 ## Approved implementation details and production prerequisites
 
@@ -245,7 +245,7 @@ policy revision, classification, rule state, expiry high-water mark and deadline
 Admin POST `/catalog/reconcile` advances pending → draining → effective under
 the same serialization lock with fresh clock evidence. Trino applies new rules
 immediately; the lifecycle describes outstanding direct-credential exposure,
-not delayed engine enforcement. Removing restrictions never automatically
+not delayed engine enforcement. Admin `/catalog/explain` returns the same state; issuance refusals include classification/revision context in durable audit. Removing restrictions never automatically
 restores direct eligibility. Relocation requires a separate migration; catalog
 `set-location` updates are refused. Runtime services never run DDL.
 

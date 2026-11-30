@@ -72,7 +72,7 @@ struct Gateway {
     upstream_http: reqwest::Client,
     db: Database,
     decision_key: String,
-    management_token: String,
+    management_token_file: String,
     clock_path: String,
     clock_key: DecodingKey,
     limit: tokio::sync::Semaphore,
@@ -244,17 +244,37 @@ impl Gateway {
             header.alg == Algorithm::RS256,
             "unsupported token algorithm"
         );
-        let jwks: JwkSet = serde_json::from_value(self.get(&self.cfg.jwks, None).await?)?;
-        let key = DecodingKey::from_jwk(
-            jwks.find(header.kid.as_deref().context("missing kid")?)
-                .context("unknown signing key")?,
-        )?;
         let mut v = Validation::new(Algorithm::RS256);
         v.leeway = 0;
         v.validate_nbf = true;
         v.set_issuer(&[&self.cfg.issuer]);
         v.set_audience(&self.cfg.audiences);
         v.set_required_spec_claims(&["sub", "iss", "aud", "exp"]);
+        let kid = header.kid.as_deref().context("missing kid")?;
+        let verify = |set: &JwkSet| -> Option<bool> {
+            let key = DecodingKey::from_jwk(set.find(kid)?).ok()?;
+            match decode::<Claims>(token, &key, &v) {
+                Ok(c) => Some(self.cfg.clients.iter().any(|b| {
+                    b.subject == c.claims.sub
+                        && c.claims.azp.as_ref().or(c.claims.client_id.as_ref()) == Some(&b.client)
+                })),
+                Err(e) if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::InvalidSignature) => {
+                    None
+                }
+                Err(_) => Some(false),
+            }
+        };
+        use crate::gateway::{Precheck, precheck, refresh_allowed, remember_jwks};
+        let timestamp = Instant::now();
+        match precheck(&self.cfg.jwks, kid, timestamp, verify) {
+            Precheck::Verified => (),
+            Precheck::Unknown if refresh_allowed(&self.cfg.jwks, timestamp) => (),
+            _ => anyhow::bail!("invalid or throttled token"),
+        }
+        // Every admitted request still fetches an authoritative current key set.
+        let jwks: JwkSet = serde_json::from_value(self.get(&self.cfg.jwks, None).await?)?;
+        remember_jwks(&self.cfg.jwks, &jwks, Instant::now());
+        let key = DecodingKey::from_jwk(jwks.find(kid).context("unknown signing key")?)?;
         let c = decode::<Claims>(token, &key, &v)?.claims;
         ensure!(
             c.azp.is_none() || c.client_id.is_none() || c.azp == c.client_id,
@@ -309,7 +329,7 @@ impl Gateway {
                     "{}/management/v1/warehouse/{warehouse}",
                     self.cfg.management.trim_end_matches('/')
                 ),
-                Some(&self.management_token),
+                Some(std::fs::read_to_string(&self.management_token_file)?.trim()),
             )
             .await?;
         let p = b
@@ -399,6 +419,35 @@ impl Gateway {
         tx.commit().await?;
         Ok(())
     }
+    async fn refuse_table(&self, id: &Identity, metadata: &Value) -> Result<()> {
+        let table = metadata["metadata"]["table-uuid"]
+            .as_str()
+            .context("unknown table")?;
+        let (mut tx, store) = self.db.locked().await?;
+        let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
+            .fetch_one(&mut *tx)
+            .await?;
+        let result = json!({"policy_revision":revision,"table":store.catalog.get(table),"classification_known":store.catalog.contains_key(table)});
+        Database::audit_result(
+            &mut tx,
+            &Check {
+                principal: id.principal.clone(),
+                groups: vec![],
+                deny: true,
+                action: "catalog:issuance".into(),
+                resource: Resource::new("Table", table),
+            },
+            &Verdict {
+                allowed: false,
+                policies: vec![],
+            },
+            "catalog_issuance_refused",
+            Some(&result),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
     async fn execute(&self, request: HttpRequest) -> Result<Response> {
         let _permit = self.limit.try_acquire().context("catalog saturated")?;
         let method = request.method().to_string();
@@ -479,7 +528,7 @@ impl Gateway {
                     public["storage-credentials"] = envelope.storage;
                 }
                 Err(_) => {
-                    self.refusal("catalog_issuance_refused", Some(&id)).await?;
+                    self.refuse_table(&id, &data).await?;
                     if route == Route::Credentials {
                         anyhow::bail!("issuance refused")
                     }
@@ -701,16 +750,26 @@ fn public_response(route: Route, value: &Value) -> Result<Value> {
     Ok(out)
 }
 async fn handle(State(g): State<Arc<Gateway>>, request: HttpRequest) -> Response {
+    let missing_identity = !request.headers().contains_key("authorization");
     match tokio::time::timeout(Duration::from_secs(3), g.execute(request)).await {
         Ok(Ok(response)) => response,
         _ => {
-            let _ = tokio::time::timeout(
-                Duration::from_millis(500),
-                g.refusal("catalog_request_refused", None),
-            )
-            .await;
+            match crate::gateway::take_unauthenticated_audit(Instant::now()) {
+                Ok(()) => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_millis(500),
+                        g.refusal("catalog_request_refused", None),
+                    )
+                    .await;
+                }
+                Err(suppressed) => eprintln!("catalog_audit_suppressed total={suppressed}"),
+            }
             (
-                StatusCode::FORBIDDEN,
+                if missing_identity {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::FORBIDDEN
+                },
                 [("cache-control", "no-store")],
                 "catalog request refused",
             )
@@ -798,9 +857,7 @@ pub async fn run() -> Result<()> {
         upstream_http,
         db: Database::from_env().await?,
         decision_key,
-        management_token: std::fs::read_to_string(std::env::var("CATALOG_MANAGEMENT_TOKEN_FILE")?)?
-            .trim()
-            .into(),
+        management_token_file: std::env::var("CATALOG_MANAGEMENT_TOKEN_FILE")?,
         clock_path: std::env::var("CATALOG_CLOCK_FILE")?,
         clock_key: DecodingKey::from_rsa_pem(&std::fs::read(std::env::var(
             "CATALOG_CLOCK_PUBLIC_KEY_FILE",

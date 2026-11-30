@@ -52,7 +52,7 @@ static UNAUTHENTICATED_AUDIT: std::sync::Mutex<Bucket> = std::sync::Mutex::new(B
     at: None,
     suppressed: 0,
 });
-fn take_unauthenticated_audit(now: std::time::Instant) -> std::result::Result<(), u64> {
+pub(crate) fn take_unauthenticated_audit(now: std::time::Instant) -> std::result::Result<(), u64> {
     let mut b = UNAUTHENTICATED_AUDIT
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -70,7 +70,7 @@ fn take_unauthenticated_audit(now: std::time::Instant) -> std::result::Result<()
 }
 /// What the cached key set says about a token before any IdP contact.
 #[derive(Debug, PartialEq)]
-enum Precheck {
+pub(crate) enum Precheck {
     /// Verifies against cached keys: do the authoritative fresh fetch.
     Verified,
     /// Signature verifies but a claim is invalid: refuse now.
@@ -78,7 +78,7 @@ enum Precheck {
     /// No usable cached key: refresh if the per-endpoint limit allows.
     Unknown,
 }
-fn precheck(
+pub(crate) fn precheck(
     endpoint: &str,
     kid: &str,
     now: std::time::Instant,
@@ -97,7 +97,7 @@ fn precheck(
         None => Precheck::Unknown,
     }
 }
-fn refresh_allowed(endpoint: &str, now: std::time::Instant) -> bool {
+pub(crate) fn refresh_allowed(endpoint: &str, now: std::time::Instant) -> bool {
     let mut cache = JWKS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let state = cache.entry(endpoint.to_owned()).or_default();
     if state
@@ -109,7 +109,7 @@ fn refresh_allowed(endpoint: &str, now: std::time::Instant) -> bool {
     state.last_refresh = Some(now);
     true
 }
-fn remember_jwks(endpoint: &str, set: &JwkSet, now: std::time::Instant) {
+pub(crate) fn remember_jwks(endpoint: &str, set: &JwkSet, now: std::time::Instant) {
     let mut cache = JWKS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.entry(endpoint.to_owned()).or_default().keys = Some((now, set.clone()));
 }

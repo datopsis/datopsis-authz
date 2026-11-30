@@ -122,3 +122,15 @@ Owner decision 2026-11-18: "upstream Lakekeeper, Azure path, no fix yet; upstrea
 Lakekeeper patch are permitted. Complete the other slice-1 work; obtain green
 C1–C8 on both architectures using the coordinator-approved repaired Rauthy pin.
 Merge waits for the upstream fix.
+
+Phase D2 adds a qualification-only catalog gateway role in the same authz binary.
+Every catalog client must use its TLS endpoint; the private Lakekeeper listener
+requires the gateway's dedicated client certificate and must not be published.
+The gateway rechecks identity, live membership, canonical table UUID/location,
+classification, operation scope, policy revision and fresh signed clock evidence
+before committing the append-only issuance ledger and releasing temporary
+credentials. Unknown state and dependency/audit failures release no credentials.
+See [the design and deployment contract](CATALOG-GATEWAY.md) and
+[qualification topology](diagrams/catalog-gateway.svg). Gateway HA is a production
+prerequisite; an unavailable gateway makes the catalog unavailable. This does not
+qualify main cutover or D3 engine bypass isolation.
