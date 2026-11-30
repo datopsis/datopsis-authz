@@ -409,7 +409,7 @@ def after_restriction(c):
     def state():
         status, snapshot = c.post('snapshot', {})
         assert status == 200
-        return snapshot['catalog'].get(T)
+        return snapshot.get('catalog', {}).get(T)  # serve omits an empty catalog map
 
     def protected_never_vends():
         def decorate(h, body, status):
