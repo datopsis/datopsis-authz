@@ -134,3 +134,10 @@ See [the design and deployment contract](CATALOG-GATEWAY.md) and
 [qualification topology](diagrams/catalog-gateway.svg). Gateway HA is a production
 prerequisite; an unavailable gateway makes the catalog unavailable. This does not
 qualify main cutover or D3 engine bypass isolation.
+
+The D2 gateway holds no management credential. Its static warehouse triple and
+per-response lifetime/policy/storage checks gate issuance. A separate operator
+`check-profile` command owns its own token and checks requested duration, STS
+endpoint and full profile at deploy/on a schedule with alerts; it is outside the
+catalog request path. Native D2 qualification runs it before/after and requires
+a deliberately drifted live profile to fail.

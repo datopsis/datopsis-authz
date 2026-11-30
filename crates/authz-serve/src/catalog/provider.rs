@@ -50,23 +50,65 @@ impl CredentialProvider for LakekeeperVended<'_> {
                 && authz_core::catalog::uuid(r.table_uuid),
             "invalid credential request"
         );
-        // The stored reviewed profile is fetched both sides of acquisition. No
-        // credential may survive a profile change or unsafe default.
-        let before = self.0.profile(&r.table.warehouse).await?;
+        ensure!(
+            self.0
+                .cfg
+                .warehouses
+                .get(&r.table.warehouse)
+                .is_some_and(|w| w.uuid == r.table.warehouse),
+            "warehouse identity mismatch"
+        );
         let body = self
             .0
             .upstream("GET", r.path, &r.identity.token, None, "vended-credentials")
             .await?
             .1;
-        let after = self.0.profile(&r.table.warehouse).await?;
-        ensure!(before == after, "storage profile changed");
         let envelope = validate(&body, r.table, r.scope, now()?)?;
-        ensure!(
-            envelope.config["s3.endpoint"] == self.0.cfg.storage_endpoint,
-            "credential endpoint mismatch"
-        );
+        validate_storage(
+            &envelope.config,
+            &self.0.cfg.storage_endpoint,
+            &self.0.cfg.storage_region,
+            self.0.cfg.storage_path_style_access,
+        )?;
         Ok(envelope)
     }
+}
+fn validate_storage(config: &Value, endpoint: &str, region: &str, path_style: bool) -> Result<()> {
+    ensure!(
+        config["s3.endpoint"] == endpoint,
+        "credential endpoint mismatch"
+    );
+    ensure!(config["s3.region"] == region, "credential region mismatch");
+    ensure!(
+        config["s3.path-style-access"] == if path_style { "true" } else { "false" },
+        "credential path style mismatch"
+    );
+    if let Some(client_region) = config.get("client.region") {
+        ensure!(client_region == region, "credential region mismatch");
+    }
+    Ok(())
+}
+const FIELDS: &[&str] = &[
+    "s3.access-key-id",
+    "s3.secret-access-key",
+    "s3.session-token",
+    "s3.session-token-expires-at-ms",
+    "expiration-time",
+    "s3.endpoint",
+    "s3.region",
+    "s3.path-style-access",
+    "client.region",
+    "client.refresh-credentials-endpoint",
+];
+fn known_config(config: &Value) -> Result<()> {
+    let config = config
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("invalid storage config"))?;
+    ensure!(
+        config.keys().all(|key| FIELDS.contains(&key.as_str())),
+        "unknown credential config field"
+    );
+    Ok(())
 }
 fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
     value
@@ -106,6 +148,17 @@ pub fn expected_policy(root: &str, scope: Scope) -> Result<Value> {
     ]}))
 }
 pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> Result<Envelope> {
+    ensure!(
+        body.as_object()
+            .is_some_and(|object| object.keys().all(|k| [
+                "metadata",
+                "metadata-location",
+                "config",
+                "storage-credentials"
+            ]
+            .contains(&k.as_str()))),
+        "unknown credential response field"
+    );
     let entries = body
         .get("storage-credentials")
         .and_then(Value::as_array)
@@ -113,12 +166,19 @@ pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> R
     ensure!(entries.len() == 1, "multiple credential scopes");
     let entry = &entries[0];
     ensure!(
+        entry.as_object().is_some_and(|object| object.len() == 2
+            && object.contains_key("prefix")
+            && object.contains_key("config")),
+        "unknown credential entry field"
+    );
+    ensure!(
         string(entry, "prefix")?.trim_end_matches('/') == table.root,
         "credential prefix mismatch"
     );
     let config = entry
         .get("config")
         .ok_or_else(|| anyhow::anyhow!("missing config"))?;
+    known_config(config)?;
     let access = string(config, "s3.access-key-id")?;
     let secret = string(config, "s3.secret-access-key")?;
     let token = string(config, "s3.session-token")?;
@@ -162,6 +222,7 @@ pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> R
         "session policy scope mismatch"
     );
     if let Some(top) = body.get("config") {
+        known_config(top)?;
         for key in [
             "s3.access-key-id",
             "s3.secret-access-key",
@@ -169,14 +230,27 @@ pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> R
         ] {
             ensure!(top.get(key) == config.get(key), "credential forms disagree");
         }
+        for key in FIELDS {
+            if let Some(value) = top.get(key) {
+                ensure!(Some(value) == config.get(key), "credential forms disagree");
+            }
+        }
     }
-    // Reconstruct only the qualified temporary fields; unknown properties never
-    // escape the provider (including signing URLs and alternate credentials).
+    // Unknown/signing/static-alternative fields are refused, never just dropped.
     let mut out = json!({"s3.access-key-id":access,"s3.secret-access-key":secret,"s3.session-token":token,"s3.session-token-expires-at-ms":(expiry*1000).to_string(),"expiration-time":(expiry*1000).to_string()});
     for key in ["s3.endpoint", "s3.region", "s3.path-style-access"] {
+        string(config, key)?;
         if let Some(v) = config.get(key) {
             ensure!(v.is_string(), "invalid storage config");
             out[key] = v.clone();
+        }
+    }
+    for key in ["client.region", "client.refresh-credentials-endpoint"] {
+        if let Some(value) = config.get(key) {
+            ensure!(value.is_string(), "invalid storage config");
+            if key == "client.region" {
+                out[key] = value.clone();
+            }
         }
     }
     let storage = json!([{"prefix":table.root,"config":out.clone()}]);
@@ -209,7 +283,7 @@ mod tests {
             "e30.{}.trusted-origin-signature",
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap())
         );
-        let config = json!({"s3.access-key-id":"temporary-access","s3.secret-access-key":"secret","s3.session-token":token,"s3.session-token-expires-at-ms":(exp*1000).to_string(),"expiration-time":(exp*1000).to_string(),"s3.endpoint":"https://s3.test"});
+        let config = json!({"s3.access-key-id":"temporary-access","s3.secret-access-key":"secret","s3.session-token":token,"s3.session-token-expires-at-ms":(exp*1000).to_string(),"expiration-time":(exp*1000).to_string(),"s3.endpoint":"https://s3.test","s3.region":"local","s3.path-style-access":"true"});
         (
             json!({"config":config,"storage-credentials":[{"prefix":table.root,"config":config}]}),
             table,
@@ -292,11 +366,34 @@ mod tests {
         assert!(validate(&b, &t, Scope::Read, 101).is_err());
     }
     #[test]
-    fn d04_provider_rebuilds_qualified_config_without_unknown_properties() {
-        let (mut b, t) = fixture(Scope::Read, 100, 1000);
-        b["storage-credentials"][0]["config"]["signer.uri"] = "https://private".into();
-        let e = validate(&b, &t, Scope::Read, 101).unwrap();
-        assert!(e.config.get("signer.uri").is_none());
+    fn d04_unknown_signing_or_static_alternatives_never_pass() {
+        for key in [
+            "signer.uri",
+            "s3.signer.uri",
+            "s3.remote-signing-enabled",
+            "alternative.static-key",
+            "unknown",
+        ] {
+            for top in [false, true] {
+                let (mut body, table) = fixture(Scope::Read, 100, 1000);
+                if top {
+                    body["config"][key] = "unqualified".into();
+                } else {
+                    body["storage-credentials"][0]["config"][key] = "unqualified".into();
+                }
+                assert!(validate(&body, &table, Scope::Read, 101).is_err());
+            }
+        }
+        let (body, table) = fixture(Scope::Read, 100, 1000);
+        let e = validate(&body, &table, Scope::Read, 101).unwrap();
+        assert!(validate_storage(&e.config, "https://s3.test", "local", true).is_ok());
+        for (endpoint, region, style) in [
+            ("https://other.test", "local", true),
+            ("https://s3.test", "other", true),
+            ("https://s3.test", "local", false),
+        ] {
+            assert!(validate_storage(&e.config, endpoint, region, style).is_err());
+        }
         assert_eq!(e.fingerprint.len(), 64);
         use sha2::{Digest, Sha256};
         assert_ne!(

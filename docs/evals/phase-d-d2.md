@@ -126,3 +126,24 @@ mismatch and upstream refusal. Provider A's existing operator profile-read
 credential remains an explicit qualification gap; the separate
 [profile-check mapping](phase-d-d2-profile-checks.md) is reported to the coordinator
 before removing that gate or granting broader metadata access.
+
+## Approved profile-check guarantee split
+
+The coordinator refined the initial lifetime mechanism on 2026-11-30. Gateway
+management access and its operator-token mount are removed entirely. Every
+response now requires exact endpoint/region/path-style bindings, exact policy,
+actual total lifetime <=900 s and a known temporary credential envelope; unknown
+response/config/entry fields and signing/static alternatives refuse issuance.
+The former unknown-field stripping test is strengthened to require refusal.
+The old management-outage issuance test becomes a zero-management-call positive
+control; dependency/audit outage tests remain, and operator-check outages fail
+closed separately. Config retains its original-caller and zero-management tests.
+
+Requested validity, STS endpoint and stored profile flags are checked by the
+operator-only `scripts/check-profile.py` command before/after D2 and at deployment
+on a scheduled alerting path. A deliberately drifted live validity must fail in
+CI, then restoration must pass. Its own token file is never mounted in the
+gateway. Requested duration in issuance audit is explicitly the reviewed target,
+not claimed as a per-request observation. [The mapping](phase-d-d2-profile-checks.md)
+details this accepted split. Local 38 regular Rust units, all 36 Python tests,
+clippy and targeted integration D1/D2 units pass; native evidence remains pending.

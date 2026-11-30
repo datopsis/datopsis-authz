@@ -116,3 +116,8 @@ It requires a private mTLS Lakekeeper path, durable credential issuance audit,
 server-controlled UUID classification and fresh signed clock-health evidence.
 New tables remain keyless until server classification; unknown or protected
 tables do not vend to direct clients. Token broker remains a separate slice.
+
+The gateway has no management token. Every issued response is checked against
+reviewed lifetime, policy and storage bindings. The separate operator
+[`check-profile`](scripts/check-profile.py) command checks live requested duration
+and profile settings with its own credential outside the request path.

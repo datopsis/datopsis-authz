@@ -1,32 +1,34 @@
-# D2 profile-preflight replacement mapping
+# D2 profile checks: approved guarantee split
 
-This inventories the existing Provider A profile reads before replacing them.
-The gateway still has `CATALOG_MANAGEMENT_TOKEN_FILE` for those reads; the
-fixture's operator token is not a qualified least-privilege identity. Config
-bootstrap now uses only its reviewed static triple and original caller JWT.
+Coordinator decision 2026-11-30 removes the gateway management credential and
+operator token entirely. The following replaces the former live profile reads;
+no broad Warehouse metadata/statistics grant or new gateway identity is added.
 
-| Existing profile guard | Credential-response evidence | Limit / required change |
-| --- | --- | --- |
-| Configured warehouse UUID | Route UUID, canonical table metadata, server table binding; static config-prefix equality | Existing binding checks cover issuance; config is keyless |
-| `type=s3`, `flavor=s3-compat` | S3 config keys and qualified temporary envelope | The actual stored type/flavor fields are absent from the response |
-| `sts-enabled=true` | Nonempty temporary access/secret/session fields; token lifetime and exact bound policy | Shows a temporary envelope, not the stored boolean |
-| `remote-signing-enabled=false` | Signing properties can be detected and rejected | Current provider drops unknown config properties; strict rejection must replace this before removing the guard; the stored boolean is absent |
-| `sts-token-validity-seconds=900` | Token `iat`/`exp` prove total returned lifetime <=900 s | Response does not carry the requested STS duration or current profile setting; owner requirement covers requested AND returned lifetime |
-| `sts-session-policy-principal` absent/false | Exact policy for the authorized table/scope | Covers delivered scope; stored session-policy mode is absent |
-| HTTPS `sts-endpoint` | No STS endpoint in the client credential response | The S3 endpoint is a different field; this existing guard cannot be checked from the response |
-| S3 endpoint equals reviewed endpoint | Credential config `s3.endpoint` | Already required to equal reviewed `storage_endpoint` |
-| Profile unchanged before/after acquisition | No profile revision in the credential response | Final identity/policy/classification checks exist, but do not establish profile equality |
-| Region and path style (new requested binding) | `s3.region`, `s3.path-style-access` | Currently optional strings; exact required reviewed values must be added |
+| Property | Enforcement |
+| --- | --- |
+| Actual returned lifetime <=900 s | Every response: token `iat`/`exp`, consistent expiry, not merely remaining life |
+| Exact session policy | Every response: exact authorized table/root/actions/conditions/statement inventory |
+| Endpoint, region, path style | Every response: required fields equal reviewed gateway values; `client.region` agrees if present |
+| Temporary STS only | Every response: required temporary fields and bounded token claims; static/missing token denies |
+| No signing/static alternatives/unknown fields | Every response: strict response/config/credential-entry field allowlists; reject, never just strip |
+| Exact warehouse UUID | Configured static triple and canonical table/warehouse binding, rechecked before delivery |
+| Requested duration 900 s | Separate operator `check-profile`, exact `sts-token-validity-seconds=900` in reviewed live profile |
+| STS endpoint and stored type/flavor/mode flags | Separate operator `check-profile`, full profile equality and reviewed-safe settings |
+| Profile drift | Operator check at deploy, on a schedule with alerts, and before/after D2 qualification; a deliberately changed live validity must fail |
 
-No management-removal change or broader reader grant has been implemented on
-the strength of this mapping. In particular, returned lifetime alone is not a
-direct observation of the requested duration. A separate operator profile check
-is outside the current request path and is not implemented here.
+The operator command owns its token file and optional private client certificate;
+they are never mounted in the gateway. It only reads exact configured warehouse
+records, with verified HTTPS, no redirect, bounded responses and fixed-code
+output. Unit controls cover drift, outage, malformed/duplicate data, wrong
+identity and redirects. Native qualification supplies actual before/after and
+live-drift evidence on both CPUs; those results are pending.
 
-The dedicated-reader alternative also needs a decision: pinned Lakekeeper
-`a8e013b` uses `CatalogWarehouseAction::GetMetadata` for both warehouse description
-and warehouse statistics (`api/management/v1/warehouse/mod.rs`, get_warehouse and
-get_warehouse_statistics). The adapter receives the same action and warehouse
-resource; `RequestMetadata::matched_path` is crate-private upstream. A Cedar
-grant for this action cannot honestly be described as profile-only. No such
-broader grant has been added.
+This is an explicit refinement of the initial requested-and-returned lifetime
+mechanism: requested duration, STS endpoint and stored flags are not observable
+from a credential response. They are no longer checked on every issuance.
+Profile drift does not by itself block new issuance until an operator detects
+it; every actual delivered credential still must satisfy the <=900 s bound and
+exact scope/storage checks. Ledger requested duration is the reviewed target,
+with its basis marked in issuance audit, not claimed as an observed STS request.
+The actual-lifetime check preserves the credential residual bound; operator
+profile-drift detection has no <=5 s bound.

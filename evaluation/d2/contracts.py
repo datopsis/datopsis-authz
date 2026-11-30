@@ -43,9 +43,7 @@ def run(root, command, sql, post, env, binary, idp, record):
             if self.path == '/jwks': return self.reply(jwks)
             if self.path.startswith('/management/'):
                 state['management_requests']=state.get('management_requests',0)+1
-                if state['profile_down']: return self.reply({},503)
-                assert self.headers.get('Authorization')=='Bearer management-token'
-                return self.reply({'warehouse-id':W,'project-id':W,'name':'contract-owned','storage-profile':{'type':'s3','flavor':'s3-compat','sts-enabled':True,'remote-signing-enabled':False,'sts-token-validity-seconds':900,'sts-endpoint':origin,'endpoint':'https://storage.test'}})
+                return self.reply({},503)  # No gateway request may reach management.
             if state['catalog_down']: return self.reply({},503)
             if self.path.startswith('/catalog/v1/config'):
                 if state.get('config_renamed'):return self.reply({},404)
@@ -67,7 +65,7 @@ def run(root, command, sql, post, env, binary, idp, record):
                 if state['wrong_policy']: policy['Statement'][0]['Resource']='*'
                 payload={'iat':issued,'exp':expiry,'spol':json.dumps(policy)}
                 token=b'e30.'+encode(json.dumps(payload).encode())+b'.fixture-signature'
-                config={'s3.access-key-id':'TEMPORARY-CONTRACT','s3.secret-access-key':'SECRET-CONTRACT','s3.session-token':token.decode(),'s3.session-token-expires-at-ms':str(expiry*1000),'expiration-time':str(expiry*1000),'s3.endpoint':'https://storage.test'}
+                config={'s3.access-key-id':'TEMPORARY-CONTRACT','s3.secret-access-key':'SECRET-CONTRACT','s3.session-token':token.decode(),'s3.session-token-expires-at-ms':str(expiry*1000),'expiration-time':str(expiry*1000),'s3.endpoint':'https://storage.test','s3.region':'local','s3.path-style-access':'true'}
                 body.update({'config':config,'storage-credentials':[{'prefix':ROOT,'config':config}]})
                 if self.path.endswith('/credentials'): body.pop('metadata');body.pop('metadata-location');body.pop('config')
             return self.reply(body)
@@ -79,14 +77,14 @@ def run(root, command, sql, post, env, binary, idp, record):
     threading.Thread(target=server.serve_forever,daemon=True).start()
     origin=f'https://localhost:{server.server_port}'
     service_origin='https://localhost:'+env['AUTHZ_LISTEN'].rsplit(':',1)[1]
-    config={'public_base':'https://localhost', 'upstream':origin,'management':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','warehouses':{W:{'project':W,'name':'contract-owned','uuid':W,'root':'s3://lake/phase-d'}},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
-    (root/'catalog-config.json').write_text(json.dumps(config));(root/'management-token').write_text('management-token')
+    config={'public_base':'https://localhost', 'upstream':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','storage_region':'local','storage_path_style_access':True,'warehouses':{W:{'project':W,'name':'contract-owned','uuid':W,'root':'s3://lake/phase-d'}},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
+    (root/'catalog-config.json').write_text(json.dumps(config))
     import socket
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));gateway_port=sock.getsockname()[1]
     (root/'upstream-identity.pem').write_bytes((root/'cert.pem').read_bytes()+(root/'key.pem').read_bytes())
     config['public_base']=f'https://localhost:{gateway_port}'
     (root/'catalog-config.json').write_text(json.dumps(config))
-    gateway_env=dict(env,CATALOG_UPSTREAM_IDENTITY_FILE=str(root/'upstream-identity.pem'),AUTHZ_LISTEN=f'127.0.0.1:{gateway_port}',AUTHZ_KEY_FILE=str(root/'gateway-key'),AUTHZ_CA_FILE=str(root/'ca.pem'),CATALOG_CONFIG_FILE=str(root/'catalog-config.json'),CATALOG_MANAGEMENT_TOKEN_FILE=str(root/'management-token'),CATALOG_CLOCK_FILE=str(root/'clock.jwt'),CATALOG_CLOCK_PUBLIC_KEY_FILE=str(root/'clock-public.pem'))
+    gateway_env=dict(env,CATALOG_UPSTREAM_IDENTITY_FILE=str(root/'upstream-identity.pem'),AUTHZ_LISTEN=f'127.0.0.1:{gateway_port}',AUTHZ_KEY_FILE=str(root/'gateway-key'),AUTHZ_CA_FILE=str(root/'ca.pem'),CATALOG_CONFIG_FILE=str(root/'catalog-config.json'),CATALOG_CLOCK_FILE=str(root/'clock.jwt'),CATALOG_CLOCK_PUBLIC_KEY_FILE=str(root/'clock-public.pem'))
     client_ctx=ssl.create_default_context(cafile=str(root/'ca.pem'))
     stop=threading.Event();clock_mode={'value':'valid'}
     def evidence(mode='valid'):
@@ -132,6 +130,15 @@ def run(root, command, sql, post, env, binary, idp, record):
             count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
+        def no_management_identity():
+            state['profile_down']=True
+            try:expect_credential()
+            finally:state['profile_down']=False
+            assert state.get('management_requests',0)==0
+            assert 'CATALOG_MANAGEMENT_TOKEN_FILE' not in gateway_env
+            assert not (root/'management-token').exists()
+            return {'management_calls':0,'management_credential':False,'valid_control':'PASS'}
+        record('D04_gateway_has_no_management_identity_or_dependency',no_management_identity)
         def config_bootstrap():
             calls=state.get('management_requests',0);bearer=token();state['config_bearer']=bearer;state['profile_down']=True
             try:
@@ -200,7 +207,7 @@ def run(root, command, sql, post, env, binary, idp, record):
             return {'grant_refusal_s':round(grant_delay,4),'live_group_refusal_s':round(group_delay,4),'old_token_reused':True}
         record('D06_refresh_reauthorizes_grant_and_live_group_revocation_within_R',revoke)
         def outages():
-            for flag in ('catalog_down','profile_down'):
+            for flag in ('catalog_down',):
                 state[flag]=True;no_credential(path=PATH+'/credentials');state[flag]=False
             idp['modes']['alice']='error';time.sleep(.3);no_credential(path=PATH+'/credentials');idp['modes'].pop('alice');time.sleep(.3);expect_credential()
             sql('REVOKE INSERT ON authz_credential_issuance FROM authz_service')

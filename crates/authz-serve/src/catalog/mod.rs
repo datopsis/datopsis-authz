@@ -39,6 +39,17 @@ fn issuance_refusal_code(error: &anyhow::Error) -> &'static str {
         ("unsafe storage profile", "storage_profile"),
         ("unqualified storage endpoint", "profile_endpoint"),
         ("credential endpoint mismatch", "credential_endpoint"),
+        ("credential region mismatch", "credential_region"),
+        ("credential path style mismatch", "credential_path_style"),
+        (
+            "unknown credential config field",
+            "unknown_credential_config",
+        ),
+        (
+            "unknown credential response field",
+            "unknown_credential_response",
+        ),
+        ("unknown credential entry field", "unknown_credential_entry"),
         ("missing storage credentials", "missing_credentials"),
         ("credential prefix mismatch", "credential_prefix"),
         ("invalid credential lifetime", "credential_lifetime"),
@@ -70,12 +81,13 @@ fn issuance_refusal_code(error: &anyhow::Error) -> &'static str {
 struct Config {
     upstream: String,
     public_base: String,
-    management: String,
     authz: String,
     jwks: String,
     issuer: String,
     audiences: Vec<String>,
     storage_endpoint: String,
+    storage_region: String,
+    storage_path_style_access: bool,
     warehouses: BTreeMap<String, Warehouse>,
     clients: Vec<Client>,
 }
@@ -120,7 +132,6 @@ struct Gateway {
     upstream_http: reqwest::Client,
     db: Database,
     decision_key: String,
-    management_token_file: String,
     clock_path: String,
     clock_key: DecodingKey,
     limit: tokio::sync::Semaphore,
@@ -177,7 +188,6 @@ impl Config {
         for url in [
             &self.upstream,
             &self.public_base,
-            &self.management,
             &self.authz,
             &self.jwks,
             &self.issuer,
@@ -192,6 +202,11 @@ impl Config {
                 && !self.warehouses.is_empty(),
             "missing catalog trust bindings"
         );
+        ensure!(
+            !self.storage_region.is_empty(),
+            "missing reviewed storage region"
+        );
+        authz_core::validate_text(&self.storage_region, "storage region")?;
         let mut identities = std::collections::BTreeSet::new();
         for c in &self.clients {
             ensure!(
@@ -253,13 +268,6 @@ impl Gateway {
             req = req.bearer_auth(t)
         }
         Ok(self.bytes(req.send().await?).await?.1)
-    }
-    async fn get_management(&self, url: &str, token: Option<&str>) -> Result<Value> {
-        let mut request = self.upstream_http.get(url);
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
-        }
-        Ok(self.bytes(request.send().await?).await?.1)
     }
     async fn upstream(
         &self,
@@ -381,48 +389,6 @@ impl Gateway {
             "wrong or revoked team"
         );
         Ok(g)
-    }
-    async fn warehouse(&self, warehouse: &str) -> Result<Value> {
-        ensure!(
-            self.cfg.warehouses.contains_key(warehouse),
-            "unknown warehouse"
-        );
-        let b = self
-            .get_management(
-                &format!(
-                    "{}/management/v1/warehouse/{warehouse}",
-                    self.cfg.management.trim_end_matches('/')
-                ),
-                Some(std::fs::read_to_string(&self.management_token_file)?.trim()),
-            )
-            .await?;
-        ensure!(
-            b["warehouse-id"] == warehouse,
-            "warehouse identity mismatch"
-        );
-        Ok(b)
-    }
-    async fn profile(&self, warehouse: &str) -> Result<Value> {
-        let b = self.warehouse(warehouse).await?;
-        let p = b
-            .get("storage-profile")
-            .context("missing storage profile")?;
-        ensure!(
-            p["type"] == "s3"
-                && p["flavor"] == "s3-compat"
-                && p["sts-enabled"] == true
-                && p["remote-signing-enabled"] == false
-                && p["sts-token-validity-seconds"] == 900
-                && p.get("sts-session-policy-principal")
-                    .is_none_or(|v| v.is_null() || v == false),
-            "unsafe storage profile"
-        );
-        https(p["sts-endpoint"].as_str().context("missing STS endpoint")?)?;
-        ensure!(
-            p["endpoint"] == self.cfg.storage_endpoint,
-            "unqualified storage endpoint"
-        );
-        Ok(p.clone())
     }
     fn eligible(
         &self,
@@ -738,7 +704,7 @@ impl Gateway {
         );
         query("INSERT INTO authz_credential_issuance(table_uuid,warehouse,root,scope,principal,client,team,identity_kind,policy_revision,correlation_id,route,provider,requested_duration,issued_at,expires_at,clock_evidence_id,session_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'lakekeeper',900,$12,$13,$14,$15)")
             .bind(table).bind(warehouse).bind(root).bind(scope.name()).bind(&id.principal).bind(&id.client).bind(&id.team).bind(if id.enforcing{"enforcing"}else{"direct"}).bind(revision).bind(&correlation).bind(route.name()).bind(i64::try_from(envelope.issued_at)?).bind(i64::try_from(envelope.expires_at)?).bind(&final_clock.jti).bind(&envelope.fingerprint).execute(&mut *tx).await?;
-        Database::audit_result(&mut tx,&Check{principal:id.principal.clone(),groups,deny:false,action:"catalog:issuance".into(),resource:Resource::new("Table",table)},&Verdict{allowed:true,policies:vec![]},"catalog_credential_issued",Some(&json!({"correlation_id":correlation,"revision":revision,"expires_at":envelope.expires_at,"clock_evidence_id":clock.jti}))).await?;
+        Database::audit_result(&mut tx,&Check{principal:id.principal.clone(),groups,deny:false,action:"catalog:issuance".into(),resource:Resource::new("Table",table)},&Verdict{allowed:true,policies:vec![]},"catalog_credential_issued",Some(&json!({"correlation_id":correlation,"revision":revision,"expires_at":envelope.expires_at,"clock_evidence_id":clock.jti,"requested_duration":900,"requested_duration_basis":"reviewed_profile_operator_check","live_profile_checked":false}))).await?;
         tx.commit().await?;
         ensure!(
             fresh.elapsed() < Duration::from_secs(1),
@@ -990,7 +956,6 @@ pub async fn run() -> Result<()> {
         upstream_http,
         db: Database::from_env().await?,
         decision_key,
-        management_token_file: std::env::var("CATALOG_MANAGEMENT_TOKEN_FILE")?,
         clock_path: std::env::var("CATALOG_CLOCK_FILE")?,
         clock_key: DecodingKey::from_rsa_pem(&std::fs::read(std::env::var(
             "CATALOG_CLOCK_PUBLIC_KEY_FILE",

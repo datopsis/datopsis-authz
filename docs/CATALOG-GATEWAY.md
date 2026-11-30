@@ -165,10 +165,22 @@ Require trusted, fresh clock-health evidence for gateway/catalog/STS/storage,
 with maximum lag S <= 5 s; a configured assertion without measured evidence is
 insufficient. Qualification supplies bounded observations, timestamps and
 evidence age; production needs the same authenticated health input. Unknown,
-stale or out-of-bound health means no issuance. Enforce requested duration 900 s
-through the actual private warehouse profile (`sts-token-validity-seconds=900`,
-STS on, remote signing off); verify profile/version before and after acquisition.
-Profile changes invalidate in-flight decisions. Public clients cannot change it.
+stale or out-of-bound health means no issuance.
+
+Coordinator refinement 2026-11-30: the gateway holds no Lakekeeper management
+credential and makes no management calls. Each credential response must prove
+actual total lifetime <=900 s, exact bound policy, endpoint, region and path
+style, temporary STS fields and the exact warehouse/table binding. Unknown,
+signing or static-alternative credential fields refuse issuance. The original
+caller JWT is forwarded unchanged. Stored requested duration (900 s), STS
+endpoint and profile flags are checked outside the request path by the separate
+operator `scripts/check-profile.py` command against a reviewed full profile.
+A credential response does not expose those stored/requested settings. Profile
+drift no longer invalidates an in-flight decision by itself; every returned
+credential must still meet the actual lifetime/scope/storage checks. The
+operator check runs before and after native qualification, with deliberately
+changed live validity required to fail, and at production deployment and on a
+scheduled alerting path. This is not continuous profile attestation.
 
 Check returned issued-at/expiry and all expiration fields agree and show total
 lifetime <= 900 s, not merely remaining lifetime <= 900 s. Shared cached sessions
@@ -183,7 +195,7 @@ deny rather than assume it. No new STS policy issuer is implemented in D2.
 | Unknown route, schema, classification, UUID, location or scope | None |
 | Denied/wrong-team/forged/expired identity; protected direct table | None |
 | Authz, IdP/JWKS, database, audit or clock outage/stale evidence | None; sanitized refusal |
-| Lakekeeper/STS failure, malformed response, unsafe profile/lifetime | None |
+| Lakekeeper/STS failure, malformed response, unsafe returned lifetime/scope/storage settings | None |
 | Restriction or location revision changes during refresh | None; retry requires a new decision |
 | Register from any direct client, including allowed namespace | Refused before forwarding |
 | Issuance audit failure after catalog create | No credential; operation may already exist |
@@ -198,7 +210,7 @@ recalled by refresh refusal; admitted work can finish later.
 
 Introduce an internal `CredentialProvider` interface: validated identity,
 canonical UUID/root, authorized operation scope, revision, correlation ID and
-900 s request in; secret-bearing envelope plus verifiable scope/profile/lifetime
+900 s request in; secret-bearing envelope plus verifiable scope/storage/lifetime
 evidence out. Secrets have no Debug/Serialize logging path. D2 implements only
 `LakekeeperVended`; gateway owns eligibility, final revalidation, public response
 construction and durable delivery accounting. Future B disables Lakekeeper
@@ -337,9 +349,30 @@ is updated. Caller query values are never forwarded. Encoding and malformed
 identity checks remain, with native contracts for management outage independence,
 original JWT preservation, wrong prefix refusal and rename refusal.
 
-Provider A's separate existing profile preflight still uses
-`CATALOG_MANAGEMENT_TOKEN_FILE`; the fixture's operator token is a qualification
-gap, not an approved least-privilege credential. `/config` does not use it.
-[Profile-check mapping](evals/phase-d-d2-profile-checks.md) records which stored
-properties cannot be read from a credential response. No broader warehouse
-metadata grant or replacement identity is added while that decision is pending.
+The former Provider A management preflight and `CATALOG_MANAGEMENT_TOKEN_FILE`
+are removed. The [profile-check mapping](evals/phase-d-d2-profile-checks.md)
+documents the approved split, including which settings cannot be observed in a
+credential response. Ledger `requested_duration=900` is the reviewed target, not
+an observation of the STS request; issuance audit identifies
+`requested_duration_basis=reviewed_profile_operator_check` and
+`live_profile_checked=false`.
+
+Operator usage (its token/config/certificate paths must never be mounted into
+the gateway or engines):
+
+```sh
+python3 scripts/check-profile.py --config /etc/datopsis/profile-review.json \
+  --token-file /run/operator/catalog-token --ca-file /etc/datopsis/catalog-ca.pem \
+  --identity-file /run/operator/catalog-client.pem
+```
+
+The operator config has `management` (HTTPS origin) and `warehouses` keyed by
+UUID; each binding contains `uuid`, `project`, `name` and the complete reviewed
+`profile` object. The command issues only GETs for these exact warehouses,
+verifies identity and exact profile equality, refuses redirects and exits
+nonzero on drift, outage or malformed evidence. Its output contains only fixed
+codes/counts. Run it in deployment automation and a separately scheduled service
+with alerts on failure. Production operators choose/document the check cadence;
+no <=5 s profile-drift detection guarantee is claimed. The gateway's R and
+residual credential bound remain based on fresh authorization and actual
+credential lifetime.
