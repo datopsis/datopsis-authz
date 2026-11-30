@@ -14,15 +14,15 @@ import uuid
 
 
 def bounds(text):
-    # chronyc -c tracking: ref, stratum, ref time, system offset, last offset,
-    # rms, frequency, residual frequency, skew, root delay, root dispersion,
-    # update interval, leap status. Refuse unsynchronised sources.
+    # chronyc -c tracking emits BOTH reference ID and source address: 14 fields.
+    # See chrony's client.c process_cmd_tracking()/print_report(). Reject local
+    # mode, unsynchronised sources and unknown layouts rather than guessing.
     fields = text.strip().split(',')
-    if len(fields) != 13 or fields[12] != 'Normal' or not 1 <= int(fields[1]) <= 15:
+    if len(fields) != 14 or fields[13] != 'Normal' or fields[0] in ('00000000','7F7F0101') or not 1 <= int(fields[2]) <= 15:
         raise ValueError('chrony is not synchronized')
     from decimal import Decimal, ROUND_CEILING
-    offset = Decimal(fields[3])
-    uncertainty = abs(Decimal(fields[9])) / 2 + abs(Decimal(fields[10]))
+    offset = Decimal(fields[4])
+    uncertainty = abs(Decimal(fields[10])) / 2 + abs(Decimal(fields[11]))
     if not offset.is_finite() or not uncertainty.is_finite():
         raise ValueError('non-finite clock measurement')
     # Round outwards, never understate the error bound.
@@ -31,7 +31,8 @@ def bounds(text):
     if observed['offset_us'] + observed['uncertainty_us'] > 2_500_000:
         raise ValueError('clock outside permitted bound')
     # An old chrony reference cannot be republished as a fresh measurement.
-    if abs(time.time() - float(fields[2])) > 2:
+    reference = Decimal(fields[3])
+    if not reference.is_finite() or abs(Decimal(str(time.time())) - reference) > 2:
         raise ValueError('chrony reference is stale')
     return observed
 

@@ -43,9 +43,9 @@ class ClockCollector(unittest.TestCase):
         from unittest.mock import patch
         spec=importlib.util.spec_from_file_location('clock_collector','scripts/catalog-clock-evidence.py')
         clock=importlib.util.module_from_spec(spec);spec.loader.exec_module(clock)
-        fields=['REF','2','100','0.001','0','0','0','0','0','0.002','0.003','1','Normal']
+        fields=['C0000201','192.0.2.1','2','100','0.001','0','0','0','0','0','0.002','0.003','1','Normal']
         with patch.object(clock.time,'time',return_value=101):
             valid=clock.bounds(','.join(fields));self.assertEqual(valid['offset_us'],1000)
-            for slot,value in [(12,'Not synchronised'),(2,'90'),(3,'3'),(9,'NaN'),(1,'0')]:
+            for slot,value in [(13,'Not synchronised'),(3,'90'),(4,'3'),(10,'NaN'),(2,'0'),(3,'NaN'),(0,'7F7F0101')]:
                 bad=fields.copy();bad[slot]=value
                 with self.subTest(slot=slot),self.assertRaises(ValueError):clock.bounds(','.join(bad))

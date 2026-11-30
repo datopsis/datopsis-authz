@@ -301,3 +301,9 @@ version, source or checksum is added to the lock; its integrity pin is refreshed
 Fingerprint input is `datopsis:catalog-issuance:access-key-id:v1\0` followed by the
 access-key ID, hashed with SHA-256. It supports attribution/correlation only;
 it is neither a secret nor authentication. No raw key/token enters evidence.
+
+The chrony collector parses the actual 14-field CSV layout, including both
+reference ID and source address ([upstream CLI documentation](https://chrony-project.org/doc/latest/chronyc.html)).
+It refuses local-mode/unsynchronised sources, stale/non-finite reference times
+and unrecognised layouts. Production runs the collector on the gateway host with
+qualified UTC sources and polling; a clock-format mismatch is an issuance outage.
