@@ -42,13 +42,16 @@ def run(root, command, sql, post, env, binary, idp, record):
         def do_GET(self):
             if self.path == '/jwks': return self.reply(jwks)
             if self.path.startswith('/management/'):
+                state['management_requests']=state.get('management_requests',0)+1
                 if state['profile_down']: return self.reply({},503)
                 assert self.headers.get('Authorization')=='Bearer management-token'
                 return self.reply({'warehouse-id':W,'project-id':W,'name':'contract-owned','storage-profile':{'type':'s3','flavor':'s3-compat','sts-enabled':True,'remote-signing-enabled':False,'sts-token-validity-seconds':900,'sts-endpoint':origin,'endpoint':'https://storage.test'}})
             if state['catalog_down']: return self.reply({},503)
             if self.path.startswith('/catalog/v1/config'):
+                if state.get('config_renamed'):return self.reply({},404)
                 from urllib.parse import urlsplit, parse_qs
                 assert parse_qs(urlsplit(self.path).query)=={'warehouse':[W+'/contract-owned']},'config needs server-owned project/name'
+                if 'config_bearer' in state:assert self.headers.get('Authorization')=='Bearer '+state['config_bearer'],'original caller JWT was replaced'
                 return self.reply({'defaults':{'s3.access-key-id':'NEVER-PUBLIC'},'overrides':{'prefix':state.get('config_prefix',W),'uri':'https://private-catalog'}})
             if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['delay'][0].set();state['delay'][1].wait(timeout=2)
@@ -76,7 +79,7 @@ def run(root, command, sql, post, env, binary, idp, record):
     threading.Thread(target=server.serve_forever,daemon=True).start()
     origin=f'https://localhost:{server.server_port}'
     service_origin='https://localhost:'+env['AUTHZ_LISTEN'].rsplit(':',1)[1]
-    config={'public_base':'https://localhost', 'upstream':origin,'management':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','warehouses':{W:'s3://lake/phase-d'},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
+    config={'public_base':'https://localhost', 'upstream':origin,'management':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','warehouses':{W:{'project':W,'name':'contract-owned','uuid':W,'root':'s3://lake/phase-d'}},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
     (root/'catalog-config.json').write_text(json.dumps(config));(root/'management-token').write_text('management-token')
     import socket
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));gateway_port=sock.getsockname()[1]
@@ -130,14 +133,21 @@ def run(root, command, sql, post, env, binary, idp, record):
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
         def config_bootstrap():
-            status,payload=request(path='/catalog/v1/config?warehouse=https://untrusted.test');body=json.loads(payload)
-            assert status==200 and body=={'defaults':{},'overrides':{'prefix':W}},(status,body)
-            state['config_prefix']=T
+            calls=state.get('management_requests',0);bearer=token();state['config_bearer']=bearer;state['profile_down']=True
             try:
-                status,payload=request(path='/catalog/v1/config')
+                status,payload=request(path='/catalog/v1/config?warehouse=https://untrusted.test',bearer=bearer);body=json.loads(payload)
+                assert status==200 and body=={'defaults':{},'overrides':{'prefix':W}},(status,body)
+                state['config_prefix']=T
+                status,payload=request(path='/catalog/v1/config',bearer=bearer)
                 assert status==403 and not has_credential(payload),(status,payload)
-            finally:state.pop('config_prefix')
-            return {'server_owned_project_name':'PASS','caller_query_not_forwarded':True,'wrong_prefix_denied':True,'credential_fields':False}
+                assert int(sql("SELECT count(*) FROM authz_audit WHERE reason='catalog_config_prefix_mismatch'"))>0
+                state.pop('config_prefix');state['config_renamed']=True
+                status,payload=request(path='/catalog/v1/config',bearer=bearer)
+                assert status==403 and not has_credential(payload),(status,payload)
+                assert int(sql("SELECT count(*) FROM authz_audit WHERE reason='catalog_config_upstream_refused'"))>0
+                assert state.get('management_requests',0)==calls,'config contacted management'
+            finally:state.pop('config_prefix',None);state.pop('config_renamed',None);state.pop('config_bearer',None);state['profile_down']=False
+            return {'static_project_name_uuid':'PASS','original_caller_jwt':True,'management_calls':0,'caller_query_not_forwarded':True,'wrong_prefix_denied':True,'rename_denied':True,'credential_fields':False}
         record('D04_config_bootstrap_is_keyless_and_uses_server_owned_warehouse',config_bootstrap)
         def identities():
             for overrides in ({'sub':'unknown'},{'azp':'sail-other'},{'aud':'other'},{'iss':'https://forged.test'},{'exp':int(time.time())-1}):no_credential(bearer=token(**overrides))

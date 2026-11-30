@@ -76,8 +76,16 @@ struct Config {
     issuer: String,
     audiences: Vec<String>,
     storage_endpoint: String,
-    warehouses: BTreeMap<String, String>,
+    warehouses: BTreeMap<String, Warehouse>,
     clients: Vec<Client>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Warehouse {
+    project: String,
+    name: String,
+    uuid: String,
+    root: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,21 +157,16 @@ fn https(url: &str) -> Result<()> {
     );
     Ok(())
 }
-fn config_path(warehouse: &str, record: &Value) -> Result<String> {
-    ensure!(
-        record["warehouse-id"] == warehouse,
-        "warehouse identity mismatch"
-    );
-    let project = record["project-id"]
-        .as_str()
-        .context("missing project UUID")?;
-    let name = record["name"].as_str().context("missing warehouse name")?;
+fn config_path(warehouse: &str, record: &Warehouse) -> Result<String> {
+    ensure!(record.uuid == warehouse, "warehouse identity mismatch");
+    let project = &record.project;
+    let name = &record.name;
     ensure!(
         authz_core::catalog::uuid(project) && !name.is_empty() && !name.contains('/'),
         "invalid warehouse identity"
     );
     // Lakekeeper's config argument is project UUID/name, not warehouse UUID.
-    // Only trusted management metadata supplies it; no caller query is relayed.
+    // Only the reviewed static triple supplies it; no caller query is relayed.
     let mut url = reqwest::Url::parse("https://catalog.invalid/catalog/v1/config")?;
     url.query_pairs_mut()
         .append_pair("warehouse", &format!("{project}/{name}"));
@@ -209,9 +212,10 @@ impl Config {
         }
         for (w, r) in &self.warehouses {
             ensure!(
-                authz_core::catalog::uuid(w) && authz_core::catalog::root(r),
+                authz_core::catalog::uuid(w) && authz_core::catalog::root(&r.root),
                 "invalid owned warehouse"
             );
+            config_path(w, r)?;
         }
         Ok(())
     }
@@ -434,6 +438,7 @@ impl Gateway {
             .cfg
             .warehouses
             .get(warehouse)
+            .map(|w| &w.root)
             .context("warehouse not owned")?;
         ensure!(
             binding.warehouse == warehouse
@@ -560,14 +565,13 @@ impl Gateway {
         // Config selects only a server-approved warehouse; don't relay caller URLs.
         let mut config_warehouse = None;
         if route == Route::Config {
-            let w = self
+            let (w, record) = self
                 .cfg
                 .warehouses
-                .keys()
+                .iter()
                 .next()
                 .context("missing warehouse")?;
-            let record = self.warehouse(w).await?;
-            upstream_path = config_path(w, &record)?;
+            upstream_path = config_path(w, record)?;
             config_warehouse = Some(w);
         }
         // Lakekeeper ignores client-managed on /credentials. Never call that
@@ -578,7 +582,7 @@ impl Gateway {
         } else {
             &upstream_path
         };
-        let (status, data) = self
+        let upstream = self
             .upstream(
                 &method,
                 preflight_path,
@@ -590,14 +594,27 @@ impl Gateway {
                 },
                 "client-managed",
             )
-            .await?;
-        let mut public = public_response(route, &data)?;
-        if let Some(warehouse) = config_warehouse {
-            ensure!(
-                public["overrides"]["prefix"] == *warehouse,
-                "config prefix mismatch"
-            );
+            .await;
+        if route == Route::Config && upstream.is_err() {
+            self.refusal("catalog_config_upstream_refused", Some(&id))
+                .await?;
+            eprintln!("catalog request refused: config_upstream_refused");
         }
+        let (status, data) = upstream?;
+        if let Some(warehouse) = config_warehouse {
+            let prefix = data
+                .get("overrides")
+                .and_then(|v| v.get("prefix"))
+                .or_else(|| data.get("defaults").and_then(|v| v.get("prefix")))
+                .and_then(Value::as_str);
+            if prefix != Some(warehouse.as_str()) {
+                self.refusal("catalog_config_prefix_mismatch", Some(&id))
+                    .await?;
+                eprintln!("catalog request refused: config_prefix_mismatch");
+                anyhow::bail!("config prefix mismatch");
+            }
+        }
+        let mut public = public_response(route, &data)?;
         if route.issuance() {
             let outcome = self
                 .issue(
@@ -1022,7 +1039,12 @@ mod boundary_tests {
     fn d04_config_uses_trusted_warehouse_name_and_exact_uuid_binding() {
         let warehouse = "00000000-0000-0000-0000-000000000001";
         let project = "00000000-0000-0000-0000-000000000002";
-        let mut record = json!({"warehouse-id":warehouse,"project-id":project,"name":"phase d?&warehouse=other"});
+        let mut record = Warehouse {
+            uuid: warehouse.into(),
+            project: project.into(),
+            name: "phase d?&warehouse=other".into(),
+            root: "s3://lake/phase-d".into(),
+        };
         let path = config_path(warehouse, &record).unwrap();
         let url = reqwest::Url::parse(&format!("https://catalog.invalid{path}")).unwrap();
         assert_eq!(url.path(), "/catalog/v1/config");
@@ -1033,14 +1055,14 @@ mod boundary_tests {
                 format!("{project}/phase d?&warehouse=other").into()
             )]
         );
-        record["warehouse-id"] = project.into();
+        record.uuid = project.into();
         assert!(config_path(warehouse, &record).is_err());
-        record["warehouse-id"] = warehouse.into();
-        record["project-id"] = "unknown".into();
+        record.uuid = warehouse.into();
+        record.project = "unknown".into();
         assert!(config_path(warehouse, &record).is_err());
-        record["project-id"] = project.into();
+        record.project = project.into();
         for name in ["", "other/name"] {
-            record["name"] = name.into();
+            record.name = name.into();
             assert!(config_path(warehouse, &record).is_err());
         }
     }

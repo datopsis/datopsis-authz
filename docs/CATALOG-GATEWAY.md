@@ -325,11 +325,21 @@ statement inventory. The independent sanitized read-policy fixture is copied
 from that D1 evidence, changing only the bucket/UUID. Extra actions/resources or
 a missing prefix condition remain rejected by exact equality.
 
-Config bootstrap resolves the server-configured warehouse UUID through the
-private authenticated management endpoint, verifies the returned UUID, and
-encodes the canonical `project UUID/warehouse name` as one `warehouse` query
-parameter. The pinned Lakekeeper config API resolves names, not warehouse IDs.
-Caller query values are never forwarded. The sanitized returned config prefix
-must equal that configured UUID; missing/mismatched identity or management
-failure refuses the request. Config remains keyless and the original caller's
-JWT still authorizes the upstream config request.
+Config bootstrap uses a static, reviewed `(project UUID, warehouse name,
+warehouse UUID)` triple plus the owned root. Each `warehouses` map entry has
+`project`, `name`, `uuid` and `root`; the map key must equal `uuid`. It encodes
+`project/name` as one `warehouse` query parameter and forwards the original
+caller JWT byte-identical. Config performs zero management calls. The returned
+keyless prefix must exactly equal the configured UUID; mismatch records fixed
+`catalog_config_prefix_mismatch` and refuses. An upstream rename fails closed
+with `catalog_config_upstream_refused` until the reviewed static configuration
+is updated. Caller query values are never forwarded. Encoding and malformed
+identity checks remain, with native contracts for management outage independence,
+original JWT preservation, wrong prefix refusal and rename refusal.
+
+Provider A's separate existing profile preflight still uses
+`CATALOG_MANAGEMENT_TOKEN_FILE`; the fixture's operator token is a qualification
+gap, not an approved least-privilege credential. `/config` does not use it.
+[Profile-check mapping](evals/phase-d-d2-profile-checks.md) records which stored
+properties cannot be read from a credential response. No broader warehouse
+metadata grant or replacement identity is added while that decision is pending.

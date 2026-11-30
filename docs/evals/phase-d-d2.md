@@ -114,3 +114,15 @@ models name-based resolution and rejects a mismatched prefix while ignoring
 caller query substitution; the unit covers malformed identities and query
 encoding. Real client-network proof, storage cases and performance numbers
 remain unverified until a new native run completes.
+
+## Coordinator correction: static config identity
+
+The config-name resolution uses a reviewed static project/name/warehouse-UUID
+triple, with exact map-key/UUID and returned-prefix checks. `/config` never calls
+management, forwards the original JWT byte-identical, and fails closed after an
+upstream rename until the config is updated. The native contract verifies this
+even while management is unavailable, including fixed refusal codes for prefix
+mismatch and upstream refusal. Provider A's existing operator profile-read
+credential remains an explicit qualification gap; the separate
+[profile-check mapping](phase-d-d2-profile-checks.md) is reported to the coordinator
+before removing that gate or granting broader metadata access.
