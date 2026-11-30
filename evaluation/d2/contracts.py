@@ -55,9 +55,9 @@ def run(root, command, sql, post, env, binary, idp, record):
                 issued=int(time.time());expiry=issued+(3600 if state['long_lifetime'] else 900)
                 actions=['s3:GetObject','s3:GetObjectVersion']
                 policy={'Version':'2012-10-17','Statement':[
-                    {'Sid':'TableAccess','Effect':'Allow','Action':actions,'Resource':'arn:aws:s3:::lake/phase-d/'+T+'/*'},
-                    {'Sid':'ListBucketForFolder','Effect':'Allow','Action':'s3:ListBucket','Resource':'arn:aws:s3:::lake','Condition':{'StringLike':{'s3:prefix':'phase-d/'+T+'/*'}}},
-                    {'Sid':'GetBucketLocation','Effect':'Allow','Action':'s3:GetBucketLocation','Resource':'arn:aws:s3:::lake'}]}
+                    {'Sid':'TableAccess','Effect':'Allow','Action':actions,'Resource':['arn:aws:s3:::lake/phase-d/'+T+'/*']},
+                    {'Sid':'ListBucketForFolder','Effect':'Allow','Action':['s3:ListBucket'],'Resource':['arn:aws:s3:::lake'],'Condition':{'StringLike':{'s3:prefix':'phase-d/'+T+'/*'}}},
+                    {'Sid':'GetBucketLocation','Effect':'Allow','Action':['s3:GetBucketLocation'],'Resource':['arn:aws:s3:::lake']}]}
                 if state['wrong_policy']: policy['Statement'][0]['Resource']='*'
                 payload={'iat':issued,'exp':expiry,'spol':json.dumps(policy)}
                 token=b'e30.'+encode(json.dumps(payload).encode())+b'.fixture-signature'

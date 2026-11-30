@@ -77,3 +77,24 @@ run 46362580917 passed. Fixed allowlisted refusal codes now distinguish issuance
 failure classes in durable audit and code-only logs without copying arbitrary
 errors or upstream data; the next profile captures clock/count diagnostics too.
 No authorization or provider checks were relaxed.
+
+## Refusal diagnosis
+
+The [diagnostic run 46366763505](https://github.com/datopsis/lakehouse-integration/actions/runs/46366763505)
+refused the initial valid issuance on both CPUs with `credential_policy`:
+109 amd64 / 111 arm64 observations. Measured pairwise clock bounds were
+133.652 / 100.408 ms; this was not a clock failure. D1's retained native
+[run 46323576530](https://github.com/datopsis/lakehouse-integration/actions/runs/46323576530)
+shows the bound `spol` normalizes singleton actions/resources to arrays, while
+the Lakekeeper input template contains scalar strings. The gateway compared
+against the input template and therefore rejected the bound representation.
+The correction requires the observed array representation, keeping exact policy
+equality and identical actions/roots/conditions. The D2 mocked policy now uses
+that real bound form, and an independent sanitized D1 policy control checks
+extra action/resource and missing-condition refusals. Native requalification
+is required; all six real D2 cases and measurements remain blocked.
+
+Post-Parquet source run 46362542716 completed on both native CPUs: all 30 serve
+adversarial cases (including the exact schema correction and D2 contracts),
+C1–C8, S2/S3 and the 11 slice 4c engine cases passed. Shipped-image RustSec no
+longer reports Parquet. Only the known SQLite/quick-xml/thrift gates remain red.

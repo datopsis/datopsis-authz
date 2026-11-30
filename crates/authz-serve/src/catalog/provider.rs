@@ -96,10 +96,13 @@ pub fn expected_policy(root: &str, scope: Scope) -> Result<Value> {
             "s3:ListMultipartUploadParts",
         ])
     }
+    // SeaweedFS's bound `spol` serializes Action/Resource as arrays, including
+    // singleton values (D1 native run 46323576530). Compare that exact form;
+    // do not broaden actions, roots, conditions or accepted policy fields.
     Ok(json!({"Version":"2012-10-17","Statement":[
-        {"Sid":"TableAccess","Effect":"Allow","Action":actions,"Resource":format!("{arn}/{key}/*")},
-        {"Sid":"ListBucketForFolder","Effect":"Allow","Action":"s3:ListBucket","Resource":arn,"Condition":{"StringLike":{"s3:prefix":format!("{key}/*")}}},
-        {"Sid":"GetBucketLocation","Effect":"Allow","Action":"s3:GetBucketLocation","Resource":arn}
+        {"Sid":"TableAccess","Effect":"Allow","Action":actions,"Resource":[format!("{arn}/{key}/*")]},
+        {"Sid":"ListBucketForFolder","Effect":"Allow","Action":["s3:ListBucket"],"Resource":[arn],"Condition":{"StringLike":{"s3:prefix":format!("{key}/*")}}},
+        {"Sid":"GetBucketLocation","Effect":"Allow","Action":["s3:GetBucketLocation"],"Resource":[arn]}
     ]}))
 }
 pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> Result<Envelope> {
@@ -220,6 +223,47 @@ mod tests {
         assert!(validate(&b, &t, Scope::Read, 1000).is_err());
         let (b, t) = fixture(Scope::Read, 100, 3700);
         assert!(validate(&b, &t, Scope::Read, 3000).is_err());
+    }
+    #[test]
+    fn d05_pinned_bound_policy_control_and_extra_permissions_or_resources_deny() {
+        // Sanitized policy from D1 run 46323576530, changing only bucket/UUID.
+        let policy: Value = serde_json::from_str(include_str!("testdata/spol-read.json")).unwrap();
+        let (body, table) = fixture(Scope::Read, 100, 1000);
+        assert_eq!(expected_policy(&table.root, Scope::Read).unwrap(), policy);
+        let check = |policy: Value| {
+            let mut body = body.clone();
+            let token = format!(
+                "e30.{}.trusted-origin-signature",
+                URL_SAFE_NO_PAD.encode(
+                    serde_json::to_vec(&json!({"iat":100,"exp":1000,"spol":policy})).unwrap()
+                )
+            );
+            body["config"]["s3.session-token"] = token.clone().into();
+            body["storage-credentials"][0]["config"]["s3.session-token"] = token.into();
+            validate(&body, &table, Scope::Read, 101).is_ok()
+        };
+        assert!(check(policy.clone()));
+        let mut changed = policy.clone();
+        changed["Statement"][0]["Action"]
+            .as_array_mut()
+            .unwrap()
+            .push("s3:PutObject".into());
+        assert!(!check(changed));
+        let mut changed = policy.clone();
+        changed["Statement"][0]["Resource"]
+            .as_array_mut()
+            .unwrap()
+            .push("arn:aws:s3:::lake/other/*".into());
+        assert!(!check(changed));
+        let mut changed = policy.clone();
+        changed["Statement"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("Condition");
+        assert!(!check(changed));
+        let mut changed = policy;
+        changed["Statement"][0]["Resource"] = "arn:aws:s3:::lake/*".into();
+        assert!(!check(changed));
     }
     #[test]
     fn d05_tampered_policy_wrong_prefix_or_inconsistent_expiry_denies() {

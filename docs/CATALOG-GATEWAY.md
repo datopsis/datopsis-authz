@@ -314,3 +314,13 @@ and unrecognised layouts. Production runs the collector on the gateway host with
 qualified UTC sources and polling; a clock-format mismatch is an issuance outage.
 
 Each additional filter/mask/tag also enters pending on an already protected table; identical mutation replay preserves the current phase. `drain_until` and `latest_direct_expiry` are UTC epoch seconds.
+
+Bound session-policy comparison uses SeaweedFS 4.55's observed `spol` form:
+`Action` and `Resource` are arrays even for one value. D1 native run
+46323576530 retains both the Lakekeeper request template (scalar singleton
+fields) and the bound policy (arrays); D2 diagnostic run 46366763505 exposed the
+mismatch through `credential_policy` refusals on both CPUs. The gateway requires
+the exact bound array form, with unchanged actions, table roots, conditions and
+statement inventory. The independent sanitized read-policy fixture is copied
+from that D1 evidence, changing only the bucket/UUID. Extra actions/resources or
+a missing prefix condition remain rejected by exact equality.
