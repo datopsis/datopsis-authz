@@ -8,6 +8,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
+import importlib.util
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -38,12 +39,16 @@ def run(root, command, sql, post, env, binary, idp, record):
     class Upstream(BaseHTTPRequestHandler):
         def log_message(self,*_): pass
         def reply(self,body,status=200):
+            if state.get('decorate'):body=state['decorate'](self,body,status)  # D2 adversarial review hook
             data=json.dumps(body).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
         def do_GET(self):
             if self.path == '/jwks': return self.reply(jwks)
             if self.path.startswith('/management/'):
                 state['management_requests']=state.get('management_requests',0)+1
                 return self.reply({},503)  # No gateway request may reach management.
+            if state.get('hook'):  # D2 adversarial review hook: observe or override one upstream reply
+                override=state['hook'](self)
+                if override is not None:return self.reply(*override)
             if state['catalog_down']: return self.reply({},503)
             if self.path.startswith('/catalog/') and 'expected_catalog_bearer' in state:
                 assert self.headers.get('Authorization')=='Bearer '+state['expected_catalog_bearer'],'caller JWT was replaced'
@@ -252,6 +257,12 @@ def run(root, command, sql, post, env, binary, idp, record):
             finally:sql('GRANT INSERT ON authz_credential_issuance TO authz_service')
             expect_credential();return {'catalog_profile_idp_issuance_audit_outages':'refused','recovery_control':'PASS'}
         record('D06_dependency_and_issuance_audit_outages_never_release_credentials',outages)
+        from types import SimpleNamespace
+        spec=importlib.util.spec_from_file_location('catalog_adversarial',Path(__file__).parent/'adversarial.py')
+        adversarial=importlib.util.module_from_spec(spec);spec.loader.exec_module(adversarial)
+        review=SimpleNamespace(W=W,T=T,ROOT=ROOT,PATH=PATH,root=root,origin=origin,gateway_port=gateway_port,client_ctx=client_ctx,state=state,idp=idp,clock_mode=clock_mode,
+                               sql=sql,post=post,mutate=mutate,bind=bind,request=request,token=token,jwt=jwt,has_credential=has_credential,expect_credential=expect_credential,record=record)
+        adversarial.before_restriction(review)
         def racing_restriction():
             expect_credential();entered,release=threading.Event(),threading.Event();state['delay']=(entered,release)
             with ThreadPoolExecutor(max_workers=1) as pool:
@@ -268,6 +279,8 @@ def run(root, command, sql, post, env, binary, idp, record):
             status,snapshot=post('snapshot',{});assert snapshot['catalog'][T]['rule_state']=='draining'
             return {'racing_refresh':'refused','state':table['rule_state'],'drain_until':table['drain_until'],'direct_credential_window_recorded':True}
         record('D06_restriction_publication_racing_refresh_never_uses_stale_classification',racing_restriction)
+        adversarial.after_restriction(review)
+        adversarial.final(review)
     finally:
         stop.set();thread.join(timeout=3)
         proc.terminate();proc.wait(timeout=10);server.shutdown();server.server_close()

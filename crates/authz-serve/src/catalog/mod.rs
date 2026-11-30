@@ -1028,6 +1028,8 @@ pub async fn run() -> Result<()> {
 }
 
 #[cfg(test)]
+mod adversarial;
+#[cfg(test)]
 mod boundary_tests {
     use super::*;
     #[test]
