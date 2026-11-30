@@ -14,8 +14,8 @@ tested source `2223cfd03745db8775e0ef4957cbe0d5f47d6ddd`.
 | Evidence | amd64 | arm64 |
 | --- | --- | --- |
 | Hardened image build, inventories and TLS smoke | PASS | PASS |
-| C1–C8 | PASS | Pending |
-| Trino S2 and Sail S3 | PASS | Pending |
+| C1–C8 | PASS | PASS |
+| Trino S2 and Sail S3 | PASS | PASS |
 | D2 mocked-catalog gateway contracts | PASS | Pending |
 | Slice 4c engine runtime (11 cases) | PASS | Pending |
 | Serve adversarial harness | 29 PASS, 1 FAIL | Pending |
