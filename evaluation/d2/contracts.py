@@ -144,6 +144,16 @@ def run(root, command, sql, post, env, binary, idp, record):
             assert state['seen_register']==0
             return {'delegation_variants':4,'register_forwarded':0}
         record('D04_complete_keyless_route_matrix_including_register_existing_data',routes)
+        def unknown_routes():
+            unknown=token(sub='unknown')
+            for item in json.loads((Path(__file__).parent/'routes.json').read_text())['issuance_routes']:
+                no_credential(path=item['path'].replace('{warehouse}',W),method=item['method'],bearer=unknown,body={'name':'new'} if item['method']=='POST' else None)
+            mutate({'op':'unbind_trino','resource':{'kind':'Table','id':T}})
+            no_credential();no_credential(path=PATH+'/credentials')
+            bind();expect_credential()
+            return {'every_inventory_route_unknown_identity':'refused','unclassified_load_and_refresh':'keyless','valid_control':'PASS'}
+        record('D04_every_route_unknown_identity_and_unclassified_table_are_keyless',unknown_routes)
+
         def lifetime():
             for flag in ('long_lifetime','wrong_policy'):
                 state[flag]=True;no_credential(path=PATH+'/credentials');state[flag]=False
@@ -180,6 +190,8 @@ def run(root, command, sql, post, env, binary, idp, record):
                 path=item['path'].replace('{warehouse}',W)
                 no_credential(path=path,method=item['method'],body={'name':'new','metadata-location':ROOT+'/metadata/v1.json'} if item['method']=='POST' else None)
             status,snapshot=post('snapshot',{});assert status==200;table=snapshot['catalog'][T];assert table['classification']=='enforcing_engine_only' and table['rule_state']=='pending';assert table['drain_until']>=int(time.time())+880
+            status,explanation=post('catalog/explain',{'kind':'Table','id':T});assert status==200 and explanation['state']['rule_state']=='pending'
+            assert post('catalog/explain',{'kind':'Table','id':T},credential=(root/'gateway-key').read_text())[0]==401
             assert post('catalog/reconcile',{})[0]==204
             status,snapshot=post('snapshot',{});assert snapshot['catalog'][T]['rule_state']=='draining'
             return {'racing_refresh':'refused','state':table['rule_state'],'drain_until':table['drain_until'],'direct_credential_window_recorded':True}
