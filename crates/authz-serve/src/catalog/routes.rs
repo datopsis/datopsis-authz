@@ -26,6 +26,17 @@ impl Route {
         }
     }
 }
+/// Only pinned Iceberg's exact snapshot selectors are accepted on table loads.
+/// They normalize to our full-metadata load; no caller query reaches upstream.
+pub fn validate_query(route: Route, query: Option<&str>) -> Result<()> {
+    ensure!(
+        query.is_none()
+            || route == Route::Config
+            || (route == Route::Load && matches!(query, Some("snapshots=all" | "snapshots=refs"))),
+        "unsupported catalog query"
+    );
+    Ok(())
+}
 /// No percent encodings, dot-segments, empty or ambiguous path components.
 /// Namespace separators are Iceberg's %1F, accepted only in the namespace slot.
 pub fn classify(method: &str, path: &str) -> Result<(Route, Option<String>)> {
@@ -88,6 +99,34 @@ pub fn classify(method: &str, path: &str) -> Result<(Route, Option<String>)> {
 mod tests {
     use super::*;
     const W: &str = "00000000-0000-0000-0000-000000000001";
+    #[test]
+    fn d04_only_exact_load_snapshot_selectors_are_admitted() {
+        for query in [None, Some("snapshots=all"), Some("snapshots=refs")] {
+            assert!(validate_query(Route::Load, query).is_ok());
+        }
+        for query in [
+            "",
+            "snapshots=other",
+            "snapshots=all&snapshots=refs",
+            "snapshots=all&warehouse=x",
+            "snapshots=%61ll",
+            "snapshots=ALL",
+            "warehouse=x",
+            "snapshots=all&",
+        ] {
+            assert!(validate_query(Route::Load, Some(query)).is_err());
+        }
+        for route in [
+            Route::Credentials,
+            Route::Create,
+            Route::Register,
+            Route::View,
+            Route::Keyless,
+        ] {
+            assert!(validate_query(route, None).is_ok());
+            assert!(validate_query(route, Some("snapshots=all")).is_err());
+        }
+    }
     #[test]
     fn d04_every_issuance_route_is_enumerated_and_unknown_routes_deny() {
         for (method, suffix, expected) in [

@@ -55,6 +55,7 @@ def run(root, command, sql, post, env, binary, idp, record):
                 assert parse_qs(urlsplit(self.path).query)=={'warehouse':[W+'/contract-owned']},'config needs server-owned project/name'
                 if 'config_bearer' in state:assert self.headers.get('Authorization')=='Bearer '+state['config_bearer'],'original caller JWT was replaced'
                 return self.reply({'defaults':{'s3.access-key-id':'NEVER-PUBLIC'},'overrides':{'prefix':state.get('config_prefix',W),'uri':'https://private-catalog'}})
+            assert '?' not in self.path,'caller catalog query reached upstream'
             if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['delay'][0].set();state['delay'][1].wait(timeout=2)
             body={'metadata-location':ROOT+'/metadata/v1.json','metadata':{'table-uuid':T,'location':ROOT,'properties':{}}}
@@ -134,6 +135,16 @@ def run(root, command, sql, post, env, binary, idp, record):
             count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
+        def snapshot_queries():
+            for query in ('snapshots=all','snapshots=refs'):
+                status,payload=request(path=PATH+'?'+query)
+                assert status==200 and has_credential(payload),(status,'snapshot selector control refused')
+                assert no_credential(path=PATH+'?'+query,bearer=token(sub='unknown'))==403
+            for query in ('snapshots=other','snapshots=all&snapshots=refs','snapshots=all&warehouse=other','snapshots=%61ll','snapshots=all&'):
+                assert no_credential(path=PATH+'?'+query)==403
+            assert no_credential(path=PATH+'/credentials?snapshots=all')==403
+            return {'exact_all_refs_controls':'PASS','unknown_duplicate_encoded_or_extra_query':'REFUSED','unknown_identity':'REFUSED','credential_route_query':'REFUSED'}
+        record('D04_exact_load_snapshot_queries_preserve_authorization_and_closed_query_boundary',snapshot_queries)
         def obsolete_management_setting():
             calls=state.get('management_requests',0)
             for value in ('',str(root/'MUST-NOT-BE-READ')):

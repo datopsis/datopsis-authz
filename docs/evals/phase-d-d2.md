@@ -190,3 +190,23 @@ that exact table-config field only and requires equality with the credential's
 allowlist is unchanged. Wrong/type-mismatched aliases, unknown fields, and an
 alias injected into the credential entry are refused. Native fixtures now model
 the pinned top-level alias; renewed native qualification remains pending.
+
+## Pinned Iceberg table-load snapshot selector
+
+Run 46386610319 at source `5e5c8ff` / integration `f08491e` passed initial
+credential issuance on both CPUs, then failed the Trino table-load control in
+`D04_private_catalog_listener` (before its network assertions). The remaining six
+cases and all measurements were blocked. The gateway rejected every non-config
+query before issuance; hence there was no credential-validation refusal code.
+Trino 484's reviewed source selects Iceberg 1.12.0, whose
+`RESTSessionCatalog.loadInternal` always sends its snapshot-mode query parameter.
+Pinned Lakekeeper supports `snapshots=all|refs`. The gateway now admits only
+those exact single selectors on load-table, normalizing to its full-metadata
+load; caller query strings still never reach upstream. Unknown, duplicate,
+encoded, extra-key and non-load selectors refuse. Native controls exercise both
+valid selectors with unchanged caller authorization and explicitly assert no
+upstream query forwarding. This does not add a route or credential permission.
+
+Required Integration 46386267656 passed on both CPUs at `f08491e`; this is separate
+from the failing on-demand D2 acceptance. Final source-native regressions and
+real D2 acceptance/measurements remain pending.

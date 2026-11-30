@@ -506,10 +506,7 @@ impl Gateway {
         let path = request.uri().path().to_string();
         let (route, warehouse) = routes::classify(&method, &path)?;
         // Qualification exposes no arbitrary query forwarding, redirect or SSRF.
-        ensure!(
-            request.uri().query().is_none() || route == Route::Config,
-            "unsupported catalog query"
-        );
+        routes::validate_query(route, request.uri().query())?;
         let id = self.identity(request.headers()).await?;
         if route == Route::Register {
             self.refusal("catalog_direct_register_refused", Some(&id))

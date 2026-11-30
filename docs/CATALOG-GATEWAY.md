@@ -351,6 +351,14 @@ is updated. Caller query values are never forwarded. Encoding and malformed
 identity checks remain, with native contracts for management outage independence,
 original JWT preservation, wrong prefix refusal and rename refusal.
 
+Pinned Trino 484 uses Iceberg 1.12.0, whose table-load client always supplies
+`snapshots=all` or `snapshots=refs`. On the load-table route only, the gateway
+accepts those exact single query strings and normalizes both to its full-metadata
+load. Full snapshots include referenced snapshots and keep canonical metadata
+validation complete. No caller query reaches upstream; duplicates, encodings,
+extra keys, other values and selectors on other routes are refused. Authorization,
+classification, scope and expiry checks are identical for all three load forms.
+
 The former Provider A management preflight and `CATALOG_MANAGEMENT_TOKEN_FILE`
 are removed. Startup refuses if that environment variable is present, including
 an empty value, before reading configuration, credentials or opening a listener.
