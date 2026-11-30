@@ -45,6 +45,8 @@ def run(root, command, sql, post, env, binary, idp, record):
                 state['management_requests']=state.get('management_requests',0)+1
                 return self.reply({},503)  # No gateway request may reach management.
             if state['catalog_down']: return self.reply({},503)
+            if self.path.startswith('/catalog/') and 'expected_catalog_bearer' in state:
+                assert self.headers.get('Authorization')=='Bearer '+state['expected_catalog_bearer'],'caller JWT was replaced'
             if self.path.endswith('/views/missing'):
                 return self.reply({'config':{'s3.access-key-id':'NEVER-PUBLIC'},'error':'private upstream detail'},404)
             if self.path.startswith('/catalog/v1/config'):
@@ -133,13 +135,16 @@ def run(root, command, sql, post, env, binary, idp, record):
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
         def no_management_identity():
-            state['profile_down']=True
-            try:expect_credential()
-            finally:state['profile_down']=False
+            state['profile_down']=True;bearer=token();state['expected_catalog_bearer']=bearer
+            try:
+                for path in (PATH,PATH+'/credentials'):
+                    status,payload=request(path=path,bearer=bearer)
+                    assert status==200 and has_credential(payload),(status,payload)
+            finally:state['profile_down']=False;state.pop('expected_catalog_bearer')
             assert state.get('management_requests',0)==0
             assert 'CATALOG_MANAGEMENT_TOKEN_FILE' not in gateway_env
             assert not (root/'management-token').exists()
-            return {'management_calls':0,'management_credential':False,'valid_control':'PASS'}
+            return {'management_calls':0,'management_credential':False,'original_jwt_load_and_refresh':True,'valid_control':'PASS'}
         record('D04_gateway_has_no_management_identity_or_dependency',no_management_identity)
         def config_bootstrap():
             calls=state.get('management_requests',0);bearer=token();state['config_bearer']=bearer;state['profile_down']=True
