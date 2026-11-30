@@ -697,6 +697,27 @@ fn validate_locations(value: &Value, root: &str) -> Result<()> {
     if let Some(m) = value.as_object() {
         for (k, v) in m {
             if k != "config" && k != "storage-credentials" {
+                if matches!(
+                    k.as_str(),
+                    "location"
+                        | "metadata-location"
+                        | "metadata-file"
+                        | "manifest-list"
+                        | "manifest-path"
+                        | "file-path"
+                        | "file_path"
+                        | "statistics-path"
+                        | "partition-statistics-path"
+                        | "write.data.path"
+                        | "write.metadata.path"
+                        | "write.object-storage.path"
+                ) {
+                    let path = v.as_str().context("unknown file location format")?;
+                    ensure!(
+                        path == root || path.starts_with(&(root.to_owned() + "/")),
+                        "external or unknown file location"
+                    );
+                }
                 validate_locations(v, root)?
             }
         }
@@ -897,4 +918,34 @@ pub async fn run() -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod boundary_tests {
+    use super::*;
+    #[test]
+    fn d04_external_or_unknown_metadata_file_locations_cannot_vend() {
+        let root = "s3://lake/table";
+        assert!(validate_locations(&json!({"metadata-location":"s3://lake/table/metadata/a.json","metadata":{"location":root,"snapshots":[{"manifest-list":"s3://lake/table/metadata/list.avro"}]}}),root).is_ok());
+        for path in [
+            "https://external/metadata.json",
+            "file:///tmp/metadata.json",
+            "s3a://lake/other/data.parquet",
+            "s3://lake/table-sibling/file",
+        ] {
+            for field in [
+                "metadata-location",
+                "manifest-list",
+                "file_path",
+                "statistics-path",
+            ] {
+                let mut object = serde_json::Map::new();
+                object.insert(field.into(), path.into());
+                assert!(
+                    validate_locations(&Value::Object(object), root).is_err(),
+                    "{field}"
+                );
+            }
+        }
+    }
 }
