@@ -22,3 +22,7 @@ bytes = "=1.12.1"
 http = "=1.5.0"
 jsonwebtoken = { version = "=10.4.0", features = ["aws_lc_rs"] }
 tokio-rustls = "=0.26.6"
+
+# Coordinator-approved existing lock entries; encoding and attribution only.
+base64 = { version = "=0.22.1", default-features = false, features = ["alloc"] }
+sha2 = { version = "=0.10.9", default-features = false }

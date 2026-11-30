@@ -1,4 +1,5 @@
 //! Cedar evaluation of a transactionally loaded relationship graph.
+pub mod catalog;
 use anyhow::{Result, bail};
 use cedar_policy::{
     Authorizer, Context, Decision, Entities, EntityId, EntityTypeName, EntityUid, Policy, PolicyId,
@@ -79,6 +80,10 @@ pub struct Grant {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Store {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub catalog: BTreeMap<String, catalog::CatalogTable>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub catalog_tags: BTreeMap<String, bool>,
     pub parents: BTreeMap<String, (Resource, Option<Resource>)>,
     pub grants: Vec<Grant>,
     /// Durable SQL-name bindings and bounded obligations; trusted administration only.
@@ -97,6 +102,15 @@ pub struct TrinoBinding {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Mutation {
+    BindCatalog {
+        table: String,
+        warehouse: String,
+        root: String,
+    },
+    CatalogTag {
+        resource: Resource,
+        restricted: bool,
+    },
     BindTrino {
         name: Vec<String>,
         binding: TrinoBinding,
@@ -126,6 +140,17 @@ pub enum Mutation {
 /// Reject malformed identifiers before any state is read or changed.
 pub fn validate_mutation(mutation: &Mutation) -> Result<()> {
     match mutation {
+        Mutation::BindCatalog {
+            table,
+            warehouse,
+            root,
+        } => {
+            anyhow::ensure!(
+                catalog::uuid(table) && catalog::uuid(warehouse) && catalog::root(root),
+                "invalid catalog binding"
+            );
+        }
+        Mutation::CatalogTag { resource, .. } => validate_resource(resource, "tag resource")?,
         Mutation::BindTrino { name, binding } => {
             for part in name {
                 validate_text(part, "SQL name")?;
@@ -177,6 +202,21 @@ impl Store {
     pub fn mutate(&mut self, mutation: Mutation) -> Result<()> {
         validate_mutation(&mutation)?;
         match mutation {
+            Mutation::BindCatalog {
+                table,
+                warehouse,
+                root,
+            } => self.bind_catalog(table, warehouse, root)?,
+            Mutation::CatalogTag {
+                resource,
+                restricted,
+            } => {
+                anyhow::ensure!(
+                    self.parents.contains_key(&resource.key()),
+                    "unknown tag resource"
+                );
+                self.catalog_tags.insert(resource.key(), restricted);
+            }
             Mutation::BindTrino { name, binding } => {
                 anyhow::ensure!(
                     name.len() == 3
@@ -199,6 +239,7 @@ impl Store {
                 self.trino.insert(serde_json::to_string(&name)?, binding);
             }
             Mutation::UnbindTrino { resource } => {
+                self.invalidate_catalog();
                 self.trino.retain(|_, b| b.resource != resource);
             }
             Mutation::SetRegion { principal, region } => {
@@ -213,6 +254,8 @@ impl Store {
                 parent,
                 owner,
             } => {
+                // Catalog hierarchy changes invalidate location/eligibility bindings.
+                self.invalidate_catalog();
                 let allowed_parent = match resource.kind.as_str() {
                     "Server" => None,
                     "Project" => Some(&["Server"][..]),
@@ -250,6 +293,7 @@ impl Store {
                 }
             }
             Mutation::Delete { resource } => {
+                self.invalidate_catalog();
                 self.trino.retain(|_, b| b.resource != resource);
                 self.parents.remove(&resource.key());
                 self.grants
@@ -289,6 +333,7 @@ impl Store {
                 }
             }
         }
+        self.reclassify();
         Ok(())
     }
     fn ancestors(&self, resource: &Resource) -> Vec<Resource> {

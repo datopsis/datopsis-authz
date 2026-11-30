@@ -12271,6 +12271,6 @@
       }
     }
   },
-  "cargo_lock_sha256": "22c6637cefbac4ae60d57cb21f3f49ea6e5c81c09000fa098f274e9e16df6c23",
+  "cargo_lock_sha256": "88d685ddf0a68ee78f4d7cb29aa74a9ce12ad6719ab7215e9b032801667be7c5",
   "cargo_auditable_version": "0.7.8"
 }

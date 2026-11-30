@@ -18,13 +18,31 @@ impl Transport {
             std::env::var("AUTHZ_TLS_KEY")?,
         )
         .await?;
+        let mut server = (*tls.get_inner()).clone();
+        if let Ok(path) = std::env::var("CATALOG_GATEWAY_CLIENT_CA_FILE") {
+            use tokio_rustls::rustls::{
+                RootCertStore,
+                pki_types::{CertificateDer, pem::PemObject},
+            };
+            let mut roots = RootCertStore::empty();
+            for cert in CertificateDer::pem_file_iter(path)? {
+                roots.add(cert?)?;
+            }
+            server = tokio_rustls::rustls::ServerConfig::builder()
+                .with_client_cert_verifier(
+                    tokio_rustls::rustls::server::WebPkiClientVerifier::builder(Arc::new(roots))
+                        .build()?,
+                )
+                .with_cert_resolver(server.cert_resolver.clone());
+            server.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        }
         let public: SocketAddr = std::env::var("LAKEKEEPER_TLS_LISTEN")
             .unwrap_or("0.0.0.0:8181".into())
             .parse()?;
         let listener = TcpListener::bind(public).await?;
         Ok(Self {
             listener,
-            acceptor: TlsAcceptor::from(tls.get_inner()),
+            acceptor: TlsAcceptor::from(Arc::new(server)),
         })
     }
     pub async fn run(self, backend: SocketAddr) -> anyhow::Result<()> {

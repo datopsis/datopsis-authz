@@ -54,6 +54,8 @@ impl Database {
         for statement in [
             format!("REVOKE ALL ON authz_audit, authz_state FROM {quoted}"),
             format!("GRANT SELECT, INSERT ON authz_audit TO {quoted}"),
+            format!("REVOKE ALL ON authz_credential_issuance FROM {quoted}"),
+            format!("GRANT SELECT, INSERT ON authz_credential_issuance TO {quoted}"),
             format!("GRANT SELECT, UPDATE ON authz_state TO {quoted}"),
             format!("REVOKE CREATE ON SCHEMA public FROM PUBLIC, {quoted}"),
         ] {
@@ -86,6 +88,9 @@ impl Database {
         raw_sql(include_str!("../../../migrations/0002_trino.sql"))
             .execute(&mut *tx)
             .await?;
+        raw_sql(include_str!("../../../migrations/0003_catalog_gateway.sql"))
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -115,8 +120,47 @@ impl Database {
         Ok(())
     }
     pub async fn save(tx: &mut Transaction<'_, Postgres>, store: &Store) -> anyhow::Result<()> {
+        let mut store = store.clone();
+        let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
+            .fetch_one(&mut **tx)
+            .await?;
+        for (id, table) in &mut store.catalog {
+            table.policy_revision = u64::try_from(revision)?
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("policy revision overflow"))?;
+            let (expiry,): (i64,) = query_as("SELECT COALESCE(max(expires_at),0) FROM authz_credential_issuance WHERE table_uuid=$1 AND identity_kind='direct'")
+                .bind(id).fetch_one(&mut **tx).await?;
+            table.latest_direct_expiry = table.latest_direct_expiry.max(u64::try_from(expiry)?);
+            if table.classification == authz_core::catalog::Classification::EnforcingEngineOnly {
+                table.drain_until = table
+                    .drain_until
+                    .max(table.latest_direct_expiry.saturating_add(5));
+            }
+        }
+        for (id, table) in &store.catalog {
+            if table.rule_state == authz_core::catalog::RuleState::Pending {
+                let check = Check {
+                    principal: "catalog-policy".into(),
+                    groups: vec![],
+                    deny: false,
+                    action: "catalog:restriction".into(),
+                    resource: authz_core::Resource::new("Table", id),
+                };
+                Self::audit_result(
+                    tx,
+                    &check,
+                    &Verdict {
+                        allowed: true,
+                        policies: vec![],
+                    },
+                    "catalog_rule_pending",
+                    Some(&serde_json::to_value(table)?),
+                )
+                .await?;
+            }
+        }
         query("UPDATE authz_state SET graph=$1 WHERE singleton")
-            .bind(Json(store))
+            .bind(Json(&store))
             .execute(&mut **tx)
             .await?;
         Ok(())
@@ -172,7 +216,7 @@ async fn privilege_problems(pool: &PgPool, role: Option<&str>) -> anyhow::Result
         }
     };
     let (exist,): (bool,) = query_as(
-        "SELECT to_regclass('authz_audit') IS NOT NULL AND to_regclass('authz_state') IS NOT NULL",
+        "SELECT to_regclass('authz_audit') IS NOT NULL AND to_regclass('authz_state') IS NOT NULL AND to_regclass('authz_credential_issuance') IS NOT NULL",
     )
     .fetch_one(pool)
     .await?;
@@ -192,6 +236,14 @@ async fn privilege_problems(pool: &PgPool, role: Option<&str>) -> anyhow::Result
             ('state DELETE', has_table_privilege($1, 'authz_state', 'DELETE')),
             ('state TRUNCATE', has_table_privilege($1, 'authz_state', 'TRUNCATE')),
             ('state TRIGGER', has_table_privilege($1, 'authz_state', 'TRIGGER')),
+            ('owns issuance', pg_has_role($1, (SELECT tableowner FROM pg_tables WHERE tablename = 'authz_credential_issuance' AND schemaname = current_schema()), 'USAGE')),
+            ('issuance UPDATE', has_table_privilege($1, 'authz_credential_issuance', 'UPDATE')),
+            ('issuance DELETE', has_table_privilege($1, 'authz_credential_issuance', 'DELETE')),
+            ('issuance TRUNCATE', has_table_privilege($1, 'authz_credential_issuance', 'TRUNCATE')),
+            ('issuance TRIGGER', has_table_privilege($1, 'authz_credential_issuance', 'TRIGGER')),
+            ('issuance REFERENCES', has_table_privilege($1, 'authz_credential_issuance', 'REFERENCES')),
+            ('missing issuance SELECT', NOT has_table_privilege($1, 'authz_credential_issuance', 'SELECT')),
+            ('missing issuance INSERT', NOT has_table_privilege($1, 'authz_credential_issuance', 'INSERT')),
             ('schema CREATE', has_schema_privilege($1, current_schema(), 'CREATE')),
             ('missing audit INSERT', NOT has_table_privilege($1, 'authz_audit', 'INSERT')),
             ('missing audit SELECT', NOT has_table_privilege($1, 'authz_audit', 'SELECT')),

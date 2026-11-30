@@ -18,7 +18,7 @@ class FixtureInputs(unittest.TestCase):
         self.cache = self.root/'cache.jwt'
         self.data = b'publisher fixture bytes'
         self.item = {'url':'https://publisher.test/', 'filename':'feed.jwt',
-                     'sha256':hashlib.sha256(self.data).hexdigest()}
+                     'size':len(self.data), 'sha256':hashlib.sha256(self.data).hexdigest()}
 
     def limited(self, delay='60'):
         return HTTPError(self.item['url'],429,'rate limited',{'Retry-After':delay},None)
@@ -38,8 +38,8 @@ class FixtureInputs(unittest.TestCase):
         sleep = Mock()
         with self.assertRaises(HTTPError):
             download_locked(self.item,self.cache,open_url=open_url,sleep=sleep)
-        self.assertEqual(open_url.call_count,4)
-        self.assertEqual(sleep.call_count,3)
+        self.assertEqual(open_url.call_count,3)
+        self.assertEqual(sleep.call_count,2)
         self.assertFalse(self.cache.exists())
 
     def test_long_retry_after_is_not_shortened(self):

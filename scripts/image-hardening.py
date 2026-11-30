@@ -39,7 +39,7 @@ for name, binary in [('authz','datopsis-authz'),('lakekeeper-authz','lakekeeper-
     assert 'NoNewPrivs:\t1' in status
     if name == 'authz':
         roles = [run(name,'policy',True)]
-        roles += [run(name,r) for r in ['serve','sail-gateway','token-broker','unknown-role']]
+        roles += [run(name,r) for r in ['serve','catalog-gateway','sail-gateway','token-broker','unknown-role']]
         with tempfile.TemporaryDirectory() as directory:
             secret = Path(directory)/'key'
             secret.write_text(os.urandom(32).hex())
@@ -47,7 +47,7 @@ for name, binary in [('authz','datopsis-authz'),('lakekeeper-authz','lakekeeper-
             roles += [run(name,r,env=['-v',f'{secret}:/run/key:ro',
                                      '-e','AUTHZ_KEY_FILE=/run/key',
                                      '-e','AUTHZ_TLS_CERT=/missing','-e','AUTHZ_TLS_KEY=/missing'])
-                      for r in ['serve','sail-gateway']]
+                      for r in ['serve','catalog-gateway','sail-gateway']]
     else:
         roles = [run(name,'version',True),run(name,'migrate'),run(name,'serve')]
         roles += [run(name,'serve',env=['-e','LAKEKEEPER__PG_ENCRYPTION_KEY='+'x'*32,

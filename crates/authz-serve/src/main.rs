@@ -1,3 +1,4 @@
+mod catalog;
 mod database;
 mod gateway;
 mod opa;
@@ -299,6 +300,14 @@ async fn mutate(
     app.db.mutate(m).await.map_err(unavailable)?;
     Ok(StatusCode::NO_CONTENT)
 }
+async fn catalog_reconcile(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    authenticate_admin(&headers)?;
+    catalog::reconcile(&app.db).await.map_err(unavailable)?;
+    Ok(StatusCode::NO_CONTENT)
+}
 async fn snapshot(State(app): State<App>, headers: HeaderMap) -> Result<Json<Store>, StatusCode> {
     authenticate_admin(&headers)?;
     Ok(Json(app.db.snapshot().await.map_err(unavailable)?))
@@ -401,12 +410,13 @@ async fn main() -> anyhow::Result<()> {
             Database::migrate_from_env().await?;
             return Ok(());
         }
+        "catalog-gateway" => return catalog::run().await,
         "sail-gateway" => return gateway::run().await,
         "sail-socket" => return gateway::socket().await,
         "token-broker" => anyhow::bail!("token-broker is not implemented; refusing startup"),
         "serve" => (),
         _ => anyhow::bail!(
-            "supported roles: serve, migrate, policy, sail-gateway, sail-socket; token-broker is unsupported"
+            "supported roles: serve, migrate, policy, catalog-gateway, sail-gateway, sail-socket; token-broker is unsupported"
         ),
     }
     let admin = std::fs::read_to_string(std::env::var("AUTHZ_KEY_FILE")?)?
@@ -486,6 +496,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/permissions", post(permissions))
         .route("/mutate", post(mutate))
         .route("/snapshot", post(snapshot))
+        .route("/catalog/reconcile", post(catalog_reconcile))
         .with_state(app);
     axum_server::bind_rustls(
         std::env::var("AUTHZ_LISTEN")

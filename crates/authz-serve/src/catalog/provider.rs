@@ -1,0 +1,263 @@
+//! Provider A only. Future B replaces acquisition, not the gateway policy/audit.
+use super::{Gateway, Identity, now};
+use anyhow::{Result, ensure};
+use authz_core::catalog::CatalogTable;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Read,
+    ReadWriteDelete,
+}
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::ReadWriteDelete => "read_write_delete",
+        }
+    }
+}
+/// Intentionally no Debug or Serialize: contains secret material.
+pub struct Envelope {
+    pub config: Value,
+    pub storage: Value,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub fingerprint: String,
+}
+pub struct Request<'a> {
+    pub identity: &'a Identity,
+    pub table: &'a CatalogTable,
+    pub table_uuid: &'a str,
+    pub scope: Scope,
+    pub revision: i64,
+    pub correlation: &'a str,
+    pub duration: u64,
+    pub path: &'a str,
+}
+pub trait CredentialProvider {
+    async fn acquire(&self, request: Request<'_>) -> Result<Envelope>;
+}
+pub struct LakekeeperVended<'a>(pub &'a Gateway);
+impl CredentialProvider for LakekeeperVended<'_> {
+    async fn acquire(&self, r: Request<'_>) -> Result<Envelope> {
+        ensure!(
+            r.duration == 900
+                && r.revision >= 0
+                && !r.correlation.is_empty()
+                && authz_core::catalog::uuid(r.table_uuid),
+            "invalid credential request"
+        );
+        // The stored reviewed profile is fetched both sides of acquisition. No
+        // credential may survive a profile change or unsafe default.
+        let before = self.0.profile(&r.table.warehouse).await?;
+        let body = self
+            .0
+            .upstream("GET", r.path, &r.identity.token, None, "vended-credentials")
+            .await?
+            .1;
+        let after = self.0.profile(&r.table.warehouse).await?;
+        ensure!(before == after, "storage profile changed");
+        let envelope = validate(&body, r.table, r.scope, now()?)?;
+        ensure!(
+            envelope.config["s3.endpoint"] == self.0.cfg.storage_endpoint,
+            "credential endpoint mismatch"
+        );
+        Ok(envelope)
+    }
+}
+fn string<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("missing credential field"))
+}
+fn integer(value: &Value, key: &str) -> Result<u64> {
+    let n = value
+        .get(key)
+        .ok_or_else(|| anyhow::anyhow!("missing expiration"))?;
+    n.as_u64()
+        .or_else(|| n.as_str()?.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("invalid expiration"))
+}
+pub fn expected_policy(root: &str, scope: Scope) -> Result<Value> {
+    ensure!(authz_core::catalog::root(root), "invalid policy root");
+    let (bucket, key) = root.strip_prefix("s3://").unwrap().split_once('/').unwrap();
+    let arn = format!("arn:aws:s3:::{bucket}");
+    let mut actions = vec!["s3:GetObject", "s3:GetObjectVersion"];
+    if scope == Scope::ReadWriteDelete {
+        actions.extend([
+            "s3:PutObject",
+            "s3:DeleteObject",
+            "s3:AbortMultipartUpload",
+            "s3:ListMultipartUploadParts",
+        ])
+    }
+    Ok(json!({"Version":"2012-10-17","Statement":[
+        {"Sid":"TableAccess","Effect":"Allow","Action":actions,"Resource":format!("{arn}/{key}/*")},
+        {"Sid":"ListBucketForFolder","Effect":"Allow","Action":"s3:ListBucket","Resource":arn,"Condition":{"StringLike":{"s3:prefix":format!("{key}/*")}}},
+        {"Sid":"GetBucketLocation","Effect":"Allow","Action":"s3:GetBucketLocation","Resource":arn}
+    ]}))
+}
+pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> Result<Envelope> {
+    let entries = body
+        .get("storage-credentials")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow::anyhow!("missing storage credentials"))?;
+    ensure!(entries.len() == 1, "multiple credential scopes");
+    let entry = &entries[0];
+    ensure!(
+        string(entry, "prefix")?.trim_end_matches('/') == table.root,
+        "credential prefix mismatch"
+    );
+    let config = entry
+        .get("config")
+        .ok_or_else(|| anyhow::anyhow!("missing config"))?;
+    let access = string(config, "s3.access-key-id")?;
+    let secret = string(config, "s3.secret-access-key")?;
+    let token = string(config, "s3.session-token")?;
+    ensure!(
+        access.len() <= 256 && secret.len() <= 1024 && token.len() <= 16384,
+        "oversized credential"
+    );
+    let claims = super::token_payload(token)?;
+    let issued = integer(&claims, "iat")?;
+    let expiry = integer(&claims, "exp")?;
+    ensure!(
+        issued <= now && now < expiry && expiry > issued && expiry - issued <= 900,
+        "invalid credential lifetime"
+    );
+    ensure!(
+        integer(config, "s3.session-token-expires-at-ms")?
+            == expiry
+                .checked_mul(1000)
+                .ok_or_else(|| anyhow::anyhow!("expiration overflow"))?,
+        "expiration disagreement"
+    );
+    if let Some(exp) = config.get("expiration-time") {
+        ensure!(
+            exp.as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| exp.as_u64())
+                == Some(expiry * 1000),
+            "expiration disagreement"
+        );
+    }
+    let policy = claims
+        .get("spol")
+        .ok_or_else(|| anyhow::anyhow!("missing bound session policy"))?;
+    let policy = if let Some(text) = policy.as_str() {
+        super::json::parse(text.as_bytes())?
+    } else {
+        policy.clone()
+    };
+    ensure!(
+        policy == expected_policy(&table.root, scope)?,
+        "session policy scope mismatch"
+    );
+    if let Some(top) = body.get("config") {
+        for key in [
+            "s3.access-key-id",
+            "s3.secret-access-key",
+            "s3.session-token",
+        ] {
+            ensure!(top.get(key) == config.get(key), "credential forms disagree");
+        }
+    }
+    // Reconstruct only the qualified temporary fields; unknown properties never
+    // escape the provider (including signing URLs and alternate credentials).
+    let mut out = json!({"s3.access-key-id":access,"s3.secret-access-key":secret,"s3.session-token":token,"s3.session-token-expires-at-ms":(expiry*1000).to_string(),"expiration-time":(expiry*1000).to_string()});
+    for key in ["s3.endpoint", "s3.region", "s3.path-style-access"] {
+        if let Some(v) = config.get(key) {
+            ensure!(v.is_string(), "invalid storage config");
+            out[key] = v.clone();
+        }
+    }
+    let storage = json!([{"prefix":table.root,"config":out.clone()}]);
+    Ok(Envelope {
+        config: out,
+        storage,
+        issued_at: issued,
+        expires_at: expiry,
+        fingerprint: super::fingerprint(access.as_bytes()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    fn fixture(scope: Scope, iat: u64, exp: u64) -> (Value, CatalogTable) {
+        let table = CatalogTable {
+            policy_revision: 0,
+            warehouse: "00000000-0000-0000-0000-000000000001".into(),
+            root: "s3://lake/phase-d/00000000-0000-0000-0000-000000000002".into(),
+            classification: authz_core::catalog::Classification::DirectAllowed,
+            rule_state: authz_core::catalog::RuleState::Effective,
+            drain_until: 0,
+            latest_direct_expiry: 0,
+        };
+        let payload =
+            json!({"iat":iat,"exp":exp,"spol":expected_policy(&table.root,scope).unwrap()});
+        let token = format!(
+            "e30.{}.trusted-origin-signature",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap())
+        );
+        let config = json!({"s3.access-key-id":"temporary-access","s3.secret-access-key":"secret","s3.session-token":token,"s3.session-token-expires-at-ms":(exp*1000).to_string(),"expiration-time":(exp*1000).to_string(),"s3.endpoint":"https://s3.test"});
+        (
+            json!({"config":config,"storage-credentials":[{"prefix":table.root,"config":config}]}),
+            table,
+        )
+    }
+    #[test]
+    fn d05_expired_or_long_total_lifetime_denies_valid_and_cached_controls_succeed() {
+        let (b, t) = fixture(Scope::Read, 100, 1000);
+        assert!(validate(&b, &t, Scope::Read, 101).is_ok());
+        assert!(validate(&b, &t, Scope::Read, 550).is_ok());
+        assert!(validate(&b, &t, Scope::Read, 1000).is_err());
+        let (b, t) = fixture(Scope::Read, 100, 3700);
+        assert!(validate(&b, &t, Scope::Read, 3000).is_err());
+    }
+    #[test]
+    fn d05_tampered_policy_wrong_prefix_or_inconsistent_expiry_denies() {
+        let (mut b, t) = fixture(Scope::ReadWriteDelete, 100, 1000);
+        assert!(validate(&b, &t, Scope::Read, 101).is_err());
+        b["storage-credentials"][0]["prefix"] = "s3://lake/other".into();
+        assert!(validate(&b, &t, Scope::ReadWriteDelete, 101).is_err());
+        let (mut b, t) = fixture(Scope::Read, 100, 1000);
+        b["storage-credentials"][0]["config"]["expiration-time"] = "1001".into();
+        assert!(validate(&b, &t, Scope::Read, 101).is_err());
+    }
+    #[test]
+    fn d04_static_missing_or_multiple_credentials_never_pass() {
+        let (mut b, t) = fixture(Scope::Read, 100, 1000);
+        b["storage-credentials"][0]["config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("s3.session-token");
+        assert!(validate(&b, &t, Scope::Read, 101).is_err());
+        let (mut b, t) = fixture(Scope::Read, 100, 1000);
+        let second = b["storage-credentials"][0].clone();
+        b["storage-credentials"]
+            .as_array_mut()
+            .unwrap()
+            .push(second);
+        assert!(validate(&b, &t, Scope::Read, 101).is_err());
+    }
+    #[test]
+    fn d04_provider_rebuilds_qualified_config_without_unknown_properties() {
+        let (mut b, t) = fixture(Scope::Read, 100, 1000);
+        b["storage-credentials"][0]["config"]["signer.uri"] = "https://private".into();
+        let e = validate(&b, &t, Scope::Read, 101).unwrap();
+        assert!(e.config.get("signer.uri").is_none());
+        assert_eq!(e.fingerprint.len(), 64);
+        use sha2::{Digest, Sha256};
+        assert_ne!(
+            e.fingerprint,
+            format!("{:x}", Sha256::digest(b"temporary-access"))
+        );
+    }
+}

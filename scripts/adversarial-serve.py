@@ -164,6 +164,7 @@ def main():
                        AUTHZ_DATABASE_URL_FILE=str(root/'db-url'), AUTHZ_DATABASE_CA_FILE=str(root/'ca.pem'),
                        AUTHZ_RAUTHY_USERS_URL=f'https://localhost:{server.server_port}/auth/v1/users',
                        AUTHZ_RAUTHY_CA_FILE=str(root/'ca.pem'), AUTHZ_RAUTHY_KEY_FILE=str(root/'reader-key'),
+                       CATALOG_CLOCK_FILE=str(root/'clock.jwt'), CATALOG_CLOCK_PUBLIC_KEY_FILE=str(root/'clock-public.pem'),
                        AUTHZ_MACHINE_PRINCIPALS='oidc~machine', AUTHZ_DECISION_KEY_FILE=str(root/'gateway-key'))
             client_ctx = ssl.create_default_context(cafile=str(root/'ca.pem'))
             key = (root/'secret').read_text()
@@ -495,7 +496,7 @@ def main():
                     result = command(str(BINARY), 'migrate', env=dict(migrate_env, **change), check=False)
                     evidence[name] = result.returncode
                     assert result.returncode != 0, f'migrate succeeded: {name}'
-                assert int(sql("SELECT count(*) FROM pg_tables WHERE tablename LIKE 'authz_%'")) == 2
+                assert set(sql("SELECT tablename FROM pg_tables WHERE tablename LIKE 'authz_%'").splitlines()) == {'authz_audit','authz_state','authz_credential_issuance'}
                 return evidence
             record('migrate_fails_closed', migrate_fails_closed)
 
@@ -521,6 +522,15 @@ def main():
                 assert status == 503 and reason == 'unknown_principal', (status, reason)
                 return {'status': status, 'reason': reason}
             record('unknown_principal_reason_is_accurate', unknown_reason)
+
+            # D2 shares this existing private TLS/PostgreSQL fixture. Every #11
+            # assertion above remains; the schema check now names all three tables.
+            import importlib.util
+            spec = importlib.util.spec_from_file_location('catalog_contracts', 'evaluation/d2/contracts.py')
+            contracts = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(contracts)
+            record('D2_catalog_contract_fixture', lambda: contracts.run(root, command, sql, post, env, BINARY, idp, record))
+
         finally:
             if service and service.poll() is None:
                 service.terminate()

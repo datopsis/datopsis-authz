@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """CI-only acquisition of the pinned native compiler and RPM closures."""
+from locked_download import download
 import hashlib
 import json
 from pathlib import Path
@@ -21,16 +22,7 @@ for section, items in [('rpms', lock['packages']), ('build-rpms', lock['build_pa
         assert Path(item['filename']).name == item['filename']
         path = root/section/item['filename']
         path.parent.mkdir(exist_ok=True)
-        if not path.exists():
-            # Retry transient transport failures, retaining HTTPS verification and
-            # the locked checksum. Never publish partial/unverified input bytes.
-            partial = path.with_name(path.name+'.partial')
-            subprocess.run(['curl','--fail','--location','--show-error','--silent',
-                '--proto','=https','--proto-redir','=https','--retry','5','--retry-all-errors',
-                '--connect-timeout','30','--max-time','600',
-                '--output',str(partial),item['url']], check=True)
-            assert hashlib.file_digest(partial.open('rb'), 'sha256').hexdigest() == item['sha256'], partial
-            partial.replace(path)
+        download(item, path)
         assert hashlib.file_digest(path.open('rb'), 'sha256').hexdigest() == item['sha256'], path
         checks.append(f"{item['sha256']}  {path.relative_to(root)}")
     if section != 'tools':

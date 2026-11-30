@@ -109,3 +109,10 @@ advisories with patched versions block, no-patch advisories are reported and
 tracked, and build-only/unselected crates are report-only. See
 [scheduled advisory tracking](docs/RUSTSEC-TRACKING.md). The coordinator-approved
 axum-server 0.9.2 refresh removes rustls-pemfile without changing TLS policy.
+
+Phase D2's proposed/qualification-only `catalog-gateway` role and deployment
+contract are documented in [CATALOG-GATEWAY.md](docs/CATALOG-GATEWAY.md).
+It requires a private mTLS Lakekeeper path, durable credential issuance audit,
+server-controlled UUID classification and fresh signed clock-health evidence.
+New tables remain keyless until server classification; unknown or protected
+tables do not vend to direct clients. Token broker remains a separate slice.

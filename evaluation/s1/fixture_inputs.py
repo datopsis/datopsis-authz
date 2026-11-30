@@ -17,35 +17,11 @@ def verified_bytes(path, item):
 
 
 def download_locked(item, cache, *, open_url=urllib.request.urlopen, sleep=time.sleep):
-    cache = Path(cache)
-    if cache.exists():
-        verified_bytes(cache, item)
-        return cache
-    for attempt in range(4):
-        try:
-            with open_url(item['url'], timeout=30) as response:
-                data = response.read()
-            break
-        except urllib.error.HTTPError as error:
-            if error.code != 429 or attempt == 3:
-                raise
-            retry = error.headers.get('Retry-After', '60')
-            try:
-                delay = float(retry)
-            except ValueError:
-                delay = parsedate_to_datetime(retry).timestamp() - time.time()
-            delay = max(60, delay)
-            if delay > 120:
-                raise  # Never retry earlier than requested, or wait without bound.
-            print(f'FIDO publisher rate limited; retrying in {delay:g}s ({attempt+1}/3)', flush=True)
-            sleep(delay)
-    if hashlib.sha256(data).hexdigest() != item['sha256']:
-        raise ValueError('FIDO download differs from the immutable owner lock')
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    temporary = cache.with_suffix('.tmp')
-    temporary.write_bytes(data)
-    temporary.replace(cache)
-    return cache
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('authz_locked_download', Path(__file__).resolve().parents[2]/'scripts/locked_download.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.download(item, cache, open_url=open_url, sleep=sleep)
 
 
 def seed_rauthy_feed(source, cache, arch):

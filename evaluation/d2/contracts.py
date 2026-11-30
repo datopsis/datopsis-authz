@@ -1,0 +1,189 @@
+"""Native D2 contracts: real TLS gateway/serve/PostgreSQL, mocked catalog and STS.
+
+Called by the existing CI-only serve harness. These prove gateway contracts;
+real storage expiry, engine networking and cache/throughput measurements belong
+to on-demand qualification. Never claim these mocks are storage/native engines.
+"""
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+
+W = '00000000-0000-0000-0000-000000000001'
+T = '00000000-0000-0000-0000-000000000002'
+ROOT = 's3://lake/phase-d/' + T
+PATH = f'/catalog/v1/{W}/namespaces/ns/tables/table'
+
+
+def run(root, command, sql, post, env, binary, idp, record):
+    encode = lambda data: base64.urlsafe_b64encode(data).rstrip(b'=')
+    def jwt(payload, kid='contract'):
+        signing = encode(json.dumps({'alg':'RS256','typ':'JWT','kid':kid}).encode()) + b'.' + encode(json.dumps(payload).encode())
+        signature = subprocess.check_output(['openssl','dgst','-sha256','-sign',str(root/'key.pem')],input=signing)
+        return (signing+b'.'+encode(signature)).decode()
+    command('openssl','pkey','-in',str(root/'key.pem'),'-pubout','-out',str(root/'clock-public.pem'))
+    modulus = command('openssl','rsa','-in',str(root/'key.pem'),'-modulus','-noout').stdout.strip().split('=')[1]
+    jwks = {'keys':[{'kty':'RSA','use':'sig','alg':'RS256','kid':'contract','n':encode(bytes.fromhex(modulus)).decode(),'e':'AQAB'}]}
+    state = {'catalog_down':False,'profile_down':False,'long_lifetime':False,'wrong_policy':False,'seen_register':0,'delay':None}
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self,*_): pass
+        def reply(self,body,status=200):
+            data=json.dumps(body).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
+        def do_GET(self):
+            if self.path == '/jwks': return self.reply(jwks)
+            if self.path.startswith('/management/'):
+                if state['profile_down']: return self.reply({},503)
+                assert self.headers.get('Authorization')=='Bearer management-token'
+                return self.reply({'storage-profile':{'type':'s3','flavor':'s3-compat','sts-enabled':True,'remote-signing-enabled':False,'sts-token-validity-seconds':900,'sts-endpoint':origin,'endpoint':'https://storage.test'}})
+            if state['catalog_down']: return self.reply({},503)
+            if self.path.startswith('/catalog/v1/config'): return self.reply({'defaults':{'s3.access-key-id':'NEVER-PUBLIC'},'overrides':{'prefix':W,'uri':'https://private-catalog'}})
+            if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
+                state['delay'][0].set();state['delay'][1].wait(timeout=2)
+            body={'metadata-location':ROOT+'/metadata/v1.json','metadata':{'table-uuid':T,'location':ROOT,'properties':{}}}
+            if self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
+                issued=int(time.time());expiry=issued+(3600 if state['long_lifetime'] else 900)
+                actions=['s3:GetObject','s3:GetObjectVersion']
+                policy={'Version':'2012-10-17','Statement':[
+                    {'Sid':'TableAccess','Effect':'Allow','Action':actions,'Resource':'arn:aws:s3:::lake/phase-d/'+T+'/*'},
+                    {'Sid':'ListBucketForFolder','Effect':'Allow','Action':'s3:ListBucket','Resource':'arn:aws:s3:::lake','Condition':{'StringLike':{'s3:prefix':'phase-d/'+T+'/*'}}},
+                    {'Sid':'GetBucketLocation','Effect':'Allow','Action':'s3:GetBucketLocation','Resource':'arn:aws:s3:::lake'}]}
+                if state['wrong_policy']: policy['Statement'][0]['Resource']='*'
+                payload={'iat':issued,'exp':expiry,'spol':json.dumps(policy)}
+                token=b'e30.'+encode(json.dumps(payload).encode())+b'.fixture-signature'
+                config={'s3.access-key-id':'TEMPORARY-CONTRACT','s3.secret-access-key':'SECRET-CONTRACT','s3.session-token':token.decode(),'s3.session-token-expires-at-ms':str(expiry*1000),'expiration-time':str(expiry*1000),'s3.endpoint':'https://storage.test'}
+                body.update({'config':config,'storage-credentials':[{'prefix':ROOT,'config':config}]})
+                if self.path.endswith('/credentials'): body.pop('metadata');body.pop('metadata-location');body.pop('config')
+            return self.reply(body)
+        def do_POST(self):
+            if self.path.endswith('/register'): state['seen_register']+=1
+            self.do_GET()
+    server=ThreadingHTTPServer(('127.0.0.1',0),Upstream)
+    ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);ctx.load_cert_chain(root/'cert.pem',root/'key.pem');server.socket=ctx.wrap_socket(server.socket,server_side=True)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    origin=f'https://localhost:{server.server_port}'
+    service_origin='https://localhost:'+env['AUTHZ_LISTEN'].rsplit(':',1)[1]
+    config={'public_base':'https://localhost', 'upstream':origin,'management':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','warehouses':{W:'s3://lake/phase-d'},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
+    (root/'catalog-config.json').write_text(json.dumps(config));(root/'management-token').write_text('management-token')
+    import socket
+    with socket.socket() as sock:sock.bind(('127.0.0.1',0));gateway_port=sock.getsockname()[1]
+    (root/'upstream-identity.pem').write_bytes((root/'cert.pem').read_bytes()+(root/'key.pem').read_bytes())
+    config['public_base']=f'https://localhost:{gateway_port}'
+    (root/'catalog-config.json').write_text(json.dumps(config))
+    gateway_env=dict(env,CATALOG_UPSTREAM_IDENTITY_FILE=str(root/'upstream-identity.pem'),AUTHZ_LISTEN=f'127.0.0.1:{gateway_port}',AUTHZ_KEY_FILE=str(root/'gateway-key'),AUTHZ_CA_FILE=str(root/'ca.pem'),CATALOG_CONFIG_FILE=str(root/'catalog-config.json'),CATALOG_MANAGEMENT_TOKEN_FILE=str(root/'management-token'),CATALOG_CLOCK_FILE=str(root/'clock.jwt'),CATALOG_CLOCK_PUBLIC_KEY_FILE=str(root/'clock-public.pem'))
+    client_ctx=ssl.create_default_context(cafile=str(root/'ca.pem'))
+    stop=threading.Event();clock_mode={'value':'valid'}
+    def evidence(mode='valid'):
+        now=int(time.time());timestamp=now-10 if mode=='stale' else now
+        nodes={n:{'measured_at':timestamp,'offset_us':3_000_000 if mode=='bound' else 0,'uncertainty_us':1000} for n in ('gateway','lakekeeper','sts','storage')}
+        return jwt({'iss':'datopsis-clock-collector','aud':'catalog-gateway','iat':timestamp,'exp':timestamp+3,'jti':'contract-'+str(time.time_ns()),'nodes':nodes})
+    def clock_worker():
+        while not stop.is_set():
+            if clock_mode['value']=='missing': (root/'clock.jwt').unlink(missing_ok=True)
+            else:
+                value=evidence(clock_mode['value'])
+                temp=root/'clock.partial';temp.write_text(value);temp.replace(root/'clock.jwt')
+            stop.wait(.25)
+    thread=threading.Thread(target=clock_worker,daemon=True);thread.start()
+    def token(**overrides):
+        return jwt({'iss':origin,'aud':'catalog','sub':'alice','azp':'pyiceberg','exp':int(time.time())+3600,**overrides})
+    def request(path=PATH,method='GET',bearer=None,body=None,headers=None):
+        request_headers={'Authorization':'Bearer '+(token() if bearer is None else bearer),**(headers or {})}
+        req=urllib.request.Request(f'https://localhost:{gateway_port}'+path,data=json.dumps(body).encode() if body is not None else None,method=method,headers=request_headers)
+        try:
+            with urllib.request.urlopen(req,context=client_ctx,timeout=8) as r:return r.status,r.read()
+        except urllib.error.HTTPError as e:return e.code,e.read()
+    def has_credential(payload):return any(v in payload for v in (b'TEMPORARY-CONTRACT',b'SECRET-CONTRACT',b'fixture-signature',b'NEVER-PUBLIC'))
+    def expect_credential(path=PATH):
+        status,payload=request(path);assert status==200 and has_credential(payload),(status,payload[:100]);return json.loads(payload)
+    def no_credential(**kwargs):
+        status,payload=request(**kwargs);assert not has_credential(payload),(status,'credential leaked');return status
+    def mutate(value):assert post('mutate',value)[0]==204,value
+    def bind():mutate({'op':'bind_catalog','table':T,'warehouse':W,'root':ROOT})
+    # Existing tests own their state; add only disjoint D2 UUID resources/grants.
+    mutate({'op':'put','resource':{'kind':'Table','id':T},'parent':None,'owner':None})
+    grant={'subject':{'kind':'Group','id':'readers'},'resource':{'kind':'Table','id':T},'access':'select'}
+    mutate({'op':'grant','grant':grant,'remove':False});bind()
+    proc=subprocess.Popen([str(binary),'catalog-gateway'],env=gateway_env,stdout=subprocess.DEVNULL,stderr=(root/'catalog.log').open('w'))
+    try:
+        for _ in range(100):
+            if proc.poll() is not None: raise AssertionError('catalog role exited: '+(root/'catalog.log').read_text())
+            try:request('/unknown');break
+            except (urllib.error.URLError,ConnectionError):time.sleep(.1)
+        else:raise AssertionError('catalog role not ready')
+        def valid():
+            body=expect_credential();assert body['storage-credentials'][0]['prefix']==ROOT
+            count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
+            return {'durable_issuances':count,'credential_values_reported':False}
+        record('D04_valid_direct_credential_has_durable_audit',valid)
+        def identities():
+            for overrides in ({'sub':'unknown'},{'azp':'sail-other'},{'aud':'other'},{'iss':'https://forged.test'},{'exp':int(time.time())-1}):no_credential(bearer=token(**overrides))
+            no_credential(bearer=token()[:-8]+'tampered')
+            no_credential(headers={'X-Client':'trino'})
+            no_credential(headers={'X-Forwarded-User':'alice'})
+            idp['users']['alice']=[];time.sleep(.3);no_credential();idp['users']['alice']=['readers'];time.sleep(.3);expect_credential()
+            return {'unknown_wrong_client_wrong_audience_wrong_issuer_expired_tampered_forged_header_wrong_team':'refused'}
+        record('D04_unknown_wrong_team_and_forged_identity_never_vend',identities)
+        def routes():
+            for delegation in ('vended-credentials','client-managed','remote-signing',None):
+                headers={} if delegation is None else {'X-Iceberg-Access-Delegation':delegation}
+                inventory=json.loads((Path(__file__).parent/'routes.json').read_text())
+                for item in inventory['issuance_routes']:
+                    method,path=item['method'],item['path'].replace('{warehouse}',W)
+                    if item['kind'] in ('load','credentials'): continue  # Protected/unknown controls below cover both.
+                    no_credential(path=path,method=method,headers=headers,body={'name':'new'} if method=='POST' else None)
+            assert state['seen_register']==0
+            return {'delegation_variants':4,'register_forwarded':0}
+        record('D04_complete_keyless_route_matrix_including_register_existing_data',routes)
+        def lifetime():
+            for flag in ('long_lifetime','wrong_policy'):
+                state[flag]=True;no_credential(path=PATH+'/credentials');state[flag]=False
+            expect_credential(PATH+'/credentials');return {'long_lifetime_and_broad_policy':'refused','valid_control':'PASS'}
+        record('D05_long_lifetime_and_tampered_policy_refused_with_control',lifetime)
+        def clocks():
+            for mode in ('missing','stale','bound'):
+                clock_mode['value']=mode;time.sleep(.4);no_credential(path=PATH+'/credentials')
+            clock_mode['value']='valid';time.sleep(.4);expect_credential();return {'missing_stale_out_of_bound':'refused','valid_control':'PASS'}
+        record('D06_clock_evidence_is_required_fresh_and_bounded',clocks)
+        def revoke():
+            expect_credential();start=time.monotonic();mutate({'op':'grant','grant':grant,'remove':True});no_credential(path=PATH+'/credentials');grant_delay=time.monotonic()-start;assert grant_delay<=5
+            mutate({'op':'grant','grant':grant,'remove':False});expect_credential()
+            start=time.monotonic();idp['users']['alice']=[];time.sleep(.3);no_credential(path=PATH+'/credentials');group_delay=time.monotonic()-start;assert group_delay<=5
+            idp['users']['alice']=['readers'];time.sleep(.3);expect_credential()
+            return {'grant_refusal_s':round(grant_delay,4),'live_group_refusal_s':round(group_delay,4),'old_token_reused':True}
+        record('D06_refresh_reauthorizes_grant_and_live_group_revocation_within_R',revoke)
+        def outages():
+            for flag in ('catalog_down','profile_down'):
+                state[flag]=True;no_credential(path=PATH+'/credentials');state[flag]=False
+            idp['modes']['alice']='error';time.sleep(.3);no_credential(path=PATH+'/credentials');idp['modes'].pop('alice');time.sleep(.3);expect_credential()
+            sql('REVOKE INSERT ON authz_credential_issuance FROM authz_service')
+            try:no_credential(path=PATH+'/credentials')
+            finally:sql('GRANT INSERT ON authz_credential_issuance TO authz_service')
+            expect_credential();return {'catalog_profile_idp_issuance_audit_outages':'refused','recovery_control':'PASS'}
+        record('D06_dependency_and_issuance_audit_outages_never_release_credentials',outages)
+        def racing_restriction():
+            expect_credential();entered,release=threading.Event(),threading.Event();state['delay']=(entered,release)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending=pool.submit(request,PATH+'/credentials');assert entered.wait(3)
+                mutate({'op':'catalog_tag','resource':{'kind':'Table','id':T},'restricted':True});release.set();status,payload=pending.result();assert not has_credential(payload)
+            state['delay']=None
+            for item in json.loads((Path(__file__).parent/'routes.json').read_text())['issuance_routes']:
+                path=item['path'].replace('{warehouse}',W)
+                no_credential(path=path,method=item['method'],body={'name':'new','metadata-location':ROOT+'/metadata/v1.json'} if item['method']=='POST' else None)
+            status,snapshot=post('snapshot',{});assert status==200;table=snapshot['catalog'][T];assert table['classification']=='enforcing_engine_only' and table['rule_state']=='pending';assert table['drain_until']>=int(time.time())+880
+            assert post('catalog/reconcile',{})[0]==204
+            status,snapshot=post('snapshot',{});assert snapshot['catalog'][T]['rule_state']=='draining'
+            return {'racing_refresh':'refused','state':table['rule_state'],'drain_until':table['drain_until'],'direct_credential_window_recorded':True}
+        record('D06_restriction_publication_racing_refresh_never_uses_stale_classification',racing_restriction)
+    finally:
+        stop.set();thread.join(timeout=3)
+        proc.terminate();proc.wait(timeout=10);server.shutdown();server.server_close()

@@ -233,3 +233,71 @@ verified enforcing Trino identity, clock-health input and durable issuance audit
 keep B and token broker labelled future. Update this repo's architecture/spike
 record with implementation/evidence. No architecture runtime change in this
 design-only commit. Coordinator OK is required before implementation.
+
+## Approved implementation details and production prerequisites
+
+Coordinator approved implementation on 2026-11-30, including direct-to-catalog
+bypass tests and concurrency measurements. Create responses deliberately remain
+keyless until the server binds the assigned UUID/root with `bind_catalog`.
+`catalog_tag` adds a conservative restriction; ordinary `bind_trino` mask/filter
+changes also restrict direct access immediately. `/snapshot` exposes per-table
+policy revision, classification, rule state, expiry high-water mark and deadline.
+Admin POST `/catalog/reconcile` advances pending → draining → effective under
+the same serialization lock with fresh clock evidence. Trino applies new rules
+immediately; the lifecycle describes outstanding direct-credential exposure,
+not delayed engine enforcement. Removing restrictions never automatically
+restores direct eligibility. Relocation requires a separate migration; catalog
+`set-location` updates are refused. Runtime services never run DDL.
+
+The gateway is a new single point in the catalog path: when it is down, the
+catalog is unavailable. Fail-closed behavior makes **HA a production
+prerequisite**, as with Rauthy. Replicas share the same PostgreSQL state/ledger;
+no replica-local allow cache or asynchronous audit is permitted. On-demand
+qualification measures concurrency 1/8/32 with both Lakekeeper cache modes,
+reporting throughput, p95/max latency and STS call rates on each native CPU.
+If contention threatens R <= 5 s, report before redesigning the lock protocol.
+
+Require `CATALOG_UPSTREAM_IDENTITY_FILE` (private PEM certificate/key) for the
+private Lakekeeper mTLS listener. Its dedicated CA is configured with
+`CATALOG_GATEWAY_CLIENT_CA_FILE` on Lakekeeper; client identities cannot obtain
+this certificate. No host port may publish the catalog listener. D04 must try
+Lakekeeper directly from PyIceberg, each Sail team and Trino with their ordinary
+identities; refusal must occur at connection/TLS admission, not catalog authz.
+The existing public static-profile fixture is unchanged; only the D2 profile
+qualifies this topology. Network/listener isolation is not claimed from mocks.
+
+An enforcing gateway listener has exactly one configured `trino-catalog` client
+binding and requires mTLS against `CATALOG_TRINO_CLIENT_CA_FILE`, a dedicated
+connector-only CA. Ordinary client listeners cannot configure that identity as
+enforcing alongside direct clients. JWT issuer/audiences/subject/authenticated
+client are still checked. The private connector's key/cert and token stay out
+of user containers and mounts; D3 must prove engine bypass isolation before
+protected-table vending is accepted. The default configuration has no exception.
+
+Clock producer: tiny `scripts/catalog-clock-evidence.py`, run every second by
+the trusted deployment supervisor's service timer. It queries `chronyc -c
+tracking` over SSH using fixed host aliases, a private SSH key and pinned host
+keys (`BatchMode`, `StrictHostKeyChecking`, no ambient SSH config). The four
+observations bind gateway, Lakekeeper, STS and storage hosts to the same UTC
+reference. Hosts need qualified chrony polling fast enough that reference age
+is <=2 s; the collector refuses unsynchronised, older or non-finite readings.
+The conservative bound is abs(system offset) + root delay/2 + root dispersion
++ SSH round-trip time, rounded outward, <=2.5 s per host (pairwise <=5 s).
+Missing synchronization is an outage, never a fabricated zero offset.
+
+The collector signs RS256 with its private key and atomically replaces a
+read-only-mounted JWT file. Fixed issuer `datopsis-clock-collector`, audience
+`catalog-gateway`, unique evidence ID, issue/expiry times (lifetime <=3 s), and
+four measurements are authenticated by `CATALOG_CLOCK_PUBLIC_KEY_FILE`;
+`CATALOG_CLOCK_FILE` is reread before acquisition and final issuance. Each
+measurement must be at most 2 s old, not in the future, and within the bound.
+No client header or environment boolean asserts healthy clocks. Clock key
+rotation is an operator deployment change. Contracts use explicitly mocked
+signed observations; real qualification must report actual clock evidence.
+
+Coordinator approved two direct dependency edges only: already-locked
+`base64` 0.22.1 (`alloc`) and `sha2` 0.10.9 (no default features). No package,
+version, source or checksum is added to the lock; its integrity pin is refreshed.
+Fingerprint input is `datopsis:catalog-issuance:access-key-id:v1\0` followed by the
+access-key ID, hashed with SHA-256. It supports attribution/correlation only;
+it is neither a secret nor authentication. No raw key/token enters evidence.
