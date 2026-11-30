@@ -226,4 +226,33 @@ mod tests {
         .unwrap();
         assert!(!s.catalog.contains_key(ID));
     }
+    #[test]
+    fn d06_each_new_restriction_has_a_visible_lifecycle_and_replays_are_idempotent() {
+        let mut s = table();
+        let name = vec!["iceberg".into(), "ns".into(), "table".into()];
+        let mut binding = TrinoBinding {
+            resource: Resource::new("Table", ID),
+            region_column: None,
+            sensitive_column: Some("a".into()),
+        };
+        s.mutate(Mutation::BindTrino {
+            name: name.clone(),
+            binding: binding.clone(),
+        })
+        .unwrap();
+        s.catalog.get_mut(ID).unwrap().rule_state = RuleState::Effective;
+        s.mutate(Mutation::BindTrino {
+            name: name.clone(),
+            binding: binding.clone(),
+        })
+        .unwrap();
+        assert_eq!(s.catalog[ID].rule_state, RuleState::Effective);
+        binding.sensitive_column = Some("b".into());
+        s.mutate(Mutation::BindTrino { name, binding }).unwrap();
+        assert_eq!(
+            s.catalog[ID].classification,
+            Classification::EnforcingEngineOnly
+        );
+        assert_eq!(s.catalog[ID].rule_state, RuleState::Pending);
+    }
 }

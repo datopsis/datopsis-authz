@@ -93,7 +93,7 @@ pub struct Store {
     #[serde(default)]
     pub regions: BTreeMap<String, String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TrinoBinding {
     pub resource: Resource,
@@ -203,6 +203,20 @@ pub fn validate_mutation(mutation: &Mutation) -> Result<()> {
 impl Store {
     pub fn mutate(&mut self, mutation: Mutation) -> Result<()> {
         validate_mutation(&mutation)?;
+        let new_restriction = match &mutation {
+            Mutation::BindTrino { name, binding }
+                if binding.region_column.is_some() || binding.sensitive_column.is_some() =>
+            {
+                let name: Vec<_> = name.iter().map(|s| sql_name(s)).collect();
+                (self.trino.get(&serde_json::to_string(&name)?) != Some(binding))
+                    .then(|| binding.resource.clone())
+            }
+            Mutation::CatalogTag {
+                resource,
+                restricted: true,
+            } if self.catalog_tags.get(&resource.key()) != Some(&true) => Some(resource.clone()),
+            _ => None,
+        };
         match mutation {
             Mutation::BindCatalog {
                 table,
@@ -343,6 +357,25 @@ impl Store {
             }
         }
         self.reclassify();
+        if let Some(resource) = new_restriction {
+            let affected: Vec<_> = self
+                .catalog
+                .keys()
+                .filter(|id| {
+                    let table = Resource::new("Table", id);
+                    table == resource || self.ancestors(&table).contains(&resource)
+                })
+                .cloned()
+                .collect();
+            for id in affected {
+                if let Some(table) = self.catalog.get_mut(&id) {
+                    table.rule_state = catalog::RuleState::Pending;
+                    table.drain_until = table
+                        .drain_until
+                        .max(table.latest_direct_expiry.saturating_add(5));
+                }
+            }
+        }
         Ok(())
     }
     fn ancestors(&self, resource: &Resource) -> Vec<Resource> {

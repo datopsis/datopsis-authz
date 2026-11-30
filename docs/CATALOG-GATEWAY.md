@@ -307,3 +307,5 @@ reference ID and source address ([upstream CLI documentation](https://chrony-pro
 It refuses local-mode/unsynchronised sources, stale/non-finite reference times
 and unrecognised layouts. Production runs the collector on the gateway host with
 qualified UTC sources and polling; a clock-format mismatch is an issuance outage.
+
+Each additional filter/mask/tag also enters pending on an already protected table; identical mutation replay preserves the current phase. `drain_until` and `latest_direct_expiry` are UTC epoch seconds.
