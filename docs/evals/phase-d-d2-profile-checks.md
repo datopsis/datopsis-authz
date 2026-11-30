@@ -3,6 +3,9 @@
 Coordinator decision 2026-11-30 removes the gateway management credential and
 operator token entirely. The following replaces the former live profile reads;
 no broad Warehouse metadata/statistics grant or new gateway identity is added.
+Gateway startup rejects any presence of `CATALOG_MANAGEMENT_TOKEN_FILE`, even
+an empty value, before loading other configuration or opening a listener.
+The native contract covers empty/nonempty settings and an unset valid control.
 
 | Property | Enforcement |
 | --- | --- |

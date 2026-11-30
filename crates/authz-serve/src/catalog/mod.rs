@@ -948,6 +948,10 @@ pub async fn reconcile(db: &Database) -> Result<()> {
     Ok(())
 }
 pub async fn run() -> Result<()> {
+    ensure!(
+        std::env::var_os("CATALOG_MANAGEMENT_TOKEN_FILE").is_none(),
+        "catalog management credential configuration is forbidden"
+    );
     let cfg: Config =
         serde_json::from_slice(&std::fs::read(std::env::var("CATALOG_CONFIG_FILE")?)?)?;
     cfg.validate()?;

@@ -134,6 +134,17 @@ def run(root, command, sql, post, env, binary, idp, record):
             count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
+        def obsolete_management_setting():
+            calls=state.get('management_requests',0)
+            for value in ('',str(root/'MUST-NOT-BE-READ')):
+                refused=subprocess.run([str(binary),'catalog-gateway'],env=dict(gateway_env,CATALOG_MANAGEMENT_TOKEN_FILE=value),capture_output=True,timeout=10)
+                assert refused.returncode!=0,'obsolete management setting accepted'
+                assert b'catalog management credential configuration is forbidden' in refused.stderr
+                assert b'MUST-NOT-BE-READ' not in refused.stderr,'configuration value disclosed'
+            assert state.get('management_requests',0)==calls,'startup contacted management'
+            expect_credential()
+            return {'unset_valid_control':'PASS','empty_and_nonempty_setting':'REFUSED','management_calls':0}
+        record('D04_gateway_refuses_obsolete_management_token_setting_at_startup',obsolete_management_setting)
         def no_management_identity():
             state['profile_down']=True;bearer=token();state['expected_catalog_bearer']=bearer
             try:

@@ -350,7 +350,10 @@ identity checks remain, with native contracts for management outage independence
 original JWT preservation, wrong prefix refusal and rename refusal.
 
 The former Provider A management preflight and `CATALOG_MANAGEMENT_TOKEN_FILE`
-are removed. The [profile-check mapping](evals/phase-d-d2-profile-checks.md)
+are removed. Startup refuses if that environment variable is present, including
+an empty value, before reading configuration, credentials or opening a listener.
+The native contract requires both refusals and an unset-variable valid control.
+The [profile-check mapping](evals/phase-d-d2-profile-checks.md)
 documents the approved split, including which settings cannot be observed in a
 credential response. Ledger `requested_duration=900` is the reviewed target, not
 an observation of the STS request; issuance audit identifies
