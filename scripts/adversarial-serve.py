@@ -281,7 +281,7 @@ def main():
                 _, snapshot = post('snapshot', {})
                 tables = sql("SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE tablename LIKE 'authz_%'")
                 assert stored == hostile and snapshot['regions']['oidc~alice'] == region, (stored, snapshot['regions'])
-                assert tables == 'authz_audit,authz_state', tables
+                assert tables == 'authz_audit,authz_credential_issuance,authz_state', tables
                 return {'decision_status': status, 'audited_verbatim': True, 'tables': tables}
             record('sql_injection_strings_are_inert', injection)
 
