@@ -157,3 +157,21 @@ upstream error bytes are forwarded and no issuance runs. Unknown routes and
 config rename remain refused. A native contract supplies a credential canary
 in the upstream 404 body and requires the sanitized NoSuchView response with
 no canary or private error detail. Full native D2 acceptance remains pending.
+
+## Native host toolchain infrastructure
+
+Source run 46381038055's arm64 job failed before image compilation because
+runner Rustup could not replace `clippy-preview-aarch64` (`bin/cargo-clippy`
+conflict); its host adversarial unit step hit the same prerequisite failure.
+This is not gateway or Parquet compilation evidence. The approved bootstrap
+uses the exact existing reviewed Rust 1.94.1 native archive/checksum from
+images.lock.json, the existing verified downloader/retries, and a fresh
+RUNNER_TEMP prefix. It never modifies global Rustup. Audit/host units explicitly
+use that prefix's matching cargo/rustc/rustdoc; later image acquisition reuses
+and re-verifies the archive. Toolchain versions, both CPUs, gates and required
+check names are unchanged. Two lightweight selector tests cover both native
+architectures and refuse wrong machine/version/missing checksum; all 38 Python
+tests pass locally. Acquisition/unpacking and native validation run only in CI.
+The running real D2 profile remains pinned to application source `8708438`; this
+CI-only change does not relabel its artifacts or trigger an unchanged profile
+rerun. Evidence must report each actual source revision explicitly.

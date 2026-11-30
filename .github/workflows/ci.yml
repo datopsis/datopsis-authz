@@ -98,9 +98,12 @@ jobs:
       - run: .venv/bin/python evaluation/s4c/run.py initialize
       - name: Fixture unit checks
         run: python3 -m unittest discover -s evaluation/s1 -p 'test_*.py'
+      - name: Bootstrap checksum-pinned native host Rust without runner Rustup state
+        run: python3 scripts/native-toolchain.py "$INTEGRATION_ARCH"
       - name: Install pinned RustSec tool before owner fixture toolchains
         run: |
-          cargo install cargo-audit --version 0.22.2 --locked --root "$RUNNER_TEMP/authz-audit"
+          RUSTC="$AUTHZ_NATIVE_RUST_BIN/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
+            "$AUTHZ_NATIVE_RUST_BIN/cargo" install cargo-audit --version 0.22.2 --locked --root "$RUNNER_TEMP/authz-audit"
           echo "CARGO_AUDIT_EXECUTABLE=$RUNNER_TEMP/authz-audit/bin/cargo-audit" >> "$GITHUB_ENV"
       - name: Restore verified Rauthy FIDO feed bytes
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -220,7 +223,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p reports/s4c
-          CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" cargo test -p authz-core -p authz-serve --locked --no-fail-fast -- --ignored adversarial 2>&1 | tee reports/s4c/unit-tests.log
+          RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-core -p authz-serve --locked --no-fail-fast -- --ignored adversarial 2>&1 | tee reports/s4c/unit-tests.log
       - name: Slice 4c adversarial image filesystem and configuration checks
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-images.py
