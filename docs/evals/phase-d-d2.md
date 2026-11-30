@@ -175,3 +175,18 @@ tests pass locally. Acquisition/unpacking and native validation run only in CI.
 The running real D2 profile remains pinned to application source `8708438`; this
 CI-only change does not relabel its artifacts or trigger an unchanged profile
 rerun. Evidence must report each actual source revision explicitly.
+
+## Strict table-config region alias
+
+Real profile run 46381828124 at application `8708438` failed its amd64 initial
+issuance control with fixed `unknown_credential_config` (115 refusals). All seven
+D2 cases remained blocked; there are no acceptance or benchmark results from
+that job. Measured clock pairwise bound was 111.014 ms and aggregate STS calls 5.
+Pinned Lakekeeper `service/storage/s3.rs` emits a legacy `region` alias into the
+top-level table config, in addition to `s3.region` and `client.region`; the
+credential entry itself has no such alias. The strict validator now recognizes
+that exact table-config field only and requires equality with the credential's
+`s3.region`, which must equal reviewed configuration. The credential-entry
+allowlist is unchanged. Wrong/type-mismatched aliases, unknown fields, and an
+alias injected into the credential entry are refused. Native fixtures now model
+the pinned top-level alias; renewed native qualification remains pending.

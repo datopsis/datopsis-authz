@@ -70,7 +70,7 @@ def run(root, command, sql, post, env, binary, idp, record):
                 payload={'iat':issued,'exp':expiry,'spol':json.dumps(policy)}
                 token=b'e30.'+encode(json.dumps(payload).encode())+b'.fixture-signature'
                 config={'s3.access-key-id':'TEMPORARY-CONTRACT','s3.secret-access-key':'SECRET-CONTRACT','s3.session-token':token.decode(),'s3.session-token-expires-at-ms':str(expiry*1000),'expiration-time':str(expiry*1000),'s3.endpoint':'https://storage.test','s3.region':'local','s3.path-style-access':'true'}
-                body.update({'config':config,'storage-credentials':[{'prefix':ROOT,'config':config}]})
+                body.update({'config':dict(config,region='local'),'storage-credentials':[{'prefix':ROOT,'config':config}]})
                 if self.path.endswith('/credentials'): body.pop('metadata');body.pop('metadata-location');body.pop('config')
             return self.reply(body)
         def do_POST(self):

@@ -222,7 +222,20 @@ pub fn validate(body: &Value, table: &CatalogTable, scope: Scope, now: u64) -> R
         "session policy scope mismatch"
     );
     if let Some(top) = body.get("config") {
-        known_config(top)?;
+        // Pinned Lakekeeper s3.rs also emits the legacy region alias in the
+        // table config (not the credential entry). It must agree exactly.
+        ensure!(
+            top.as_object().is_some_and(|object| object
+                .keys()
+                .all(|key| FIELDS.contains(&key.as_str()) || key == "region")),
+            "unknown credential config field"
+        );
+        if let Some(region) = top.get("region") {
+            ensure!(
+                Some(region) == config.get("s3.region"),
+                "credential region mismatch"
+            );
+        }
         for key in [
             "s3.access-key-id",
             "s3.secret-access-key",
@@ -288,6 +301,25 @@ mod tests {
             json!({"config":config,"storage-credentials":[{"prefix":table.root,"config":config}]}),
             table,
         )
+    }
+    #[test]
+    fn d05_pinned_table_region_alias_agrees_and_unknown_credential_fields_deny() {
+        let (mut body, table) = fixture(Scope::Read, 100, 1000);
+        body["config"]["region"] = json!("local");
+        assert!(validate(&body, &table, Scope::Read, 101).is_ok());
+        for region in [json!("other"), json!(true), Value::Null] {
+            body["config"]["region"] = region;
+            assert!(validate(&body, &table, Scope::Read, 101).is_err());
+        }
+        body["config"]["region"] = json!("local");
+        body["storage-credentials"][0]["config"]["region"] = json!("local");
+        assert!(validate(&body, &table, Scope::Read, 101).is_err());
+        body["storage-credentials"][0]["config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("region");
+        body["config"]["unknown"] = json!("local");
+        assert!(validate(&body, &table, Scope::Read, 101).is_err());
     }
     #[test]
     fn d05_expired_or_long_total_lifetime_denies_valid_and_cached_controls_succeed() {

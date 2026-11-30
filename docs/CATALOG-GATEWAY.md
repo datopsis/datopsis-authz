@@ -171,8 +171,10 @@ Coordinator refinement 2026-11-30: the gateway holds no Lakekeeper management
 credential and makes no management calls. Each credential response must prove
 actual total lifetime <=900 s, exact bound policy, endpoint, region and path
 style, temporary STS fields and the exact warehouse/table binding. Unknown,
-signing or static-alternative credential fields refuse issuance. The original
-caller JWT is forwarded unchanged. Stored requested duration (900 s), STS
+signing or static-alternative credential fields refuse issuance.
+Pinned Lakekeeper's top-level table-config `region` alias must agree with
+`s3.region`; that alias is not allowed in credential entries.
+The original caller JWT is forwarded unchanged. Stored requested duration (900 s), STS
 endpoint and profile flags are checked outside the request path by the separate
 operator `scripts/check-profile.py` command against a reviewed full profile.
 A credential response does not expose those stored/requested settings. Profile
