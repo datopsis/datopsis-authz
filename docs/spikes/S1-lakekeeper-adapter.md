@@ -3,6 +3,11 @@
 Status: **spike complete; trait/build feasibility PASS; full acceptance FAIL on both CPUs. No MVP go decision.** Working name: datopsis-authz.
 This is a bounded feasibility spike, not production qualification.
 
+Phase D2 native secure-behavior qualification passed both CPUs at source
+`3ca5532` / integration `52a9d71`; inherited security gates remain red.
+Cache-on 32-way amd64 load had five fail-closed refusals; complete measurements
+and production limits are in the D2 evaluation below.
+
 Phase D2 adds a `catalog-gateway` role in the same authz program before the
 unpatched Lakekeeper adapter. Its current architecture, native evidence and
 qualification limits are tracked in [the D2 evaluation](../evals/phase-d-d2.md)

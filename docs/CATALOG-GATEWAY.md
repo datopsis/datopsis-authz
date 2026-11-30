@@ -1,6 +1,8 @@
 # Catalog gateway: Phase D slice D2 design
 
-Status: **design approved; implementation undergoing native qualification**.
+Status: **design approved; native D2 secure behavior qualified on both CPUs**.
+[Evidence and performance limits](evals/phase-d-d2.md) retain the inherited red
+security gates; this is not production deployment approval.
 Stacked on [authz #12](https://github.com/datopsis/datopsis-authz/pull/12),
 `42276dd6ad2b6518960acf96a52d1e4f204f958a`; PR target is main.
 Scope: STS credential vending. Only coordinator-approved existing dependency edges. Lakekeeper stays
@@ -10,7 +12,8 @@ Inputs read: [Phase D plan, section 9](https://github.com/datopsis/lakehouse-int
 and [merged D1 evidence/inventory](https://github.com/datopsis/lakehouse-integration/blob/d896be3/docs/evals/phase-d-d1.md).
 Qualification uses branch-only SeaweedFS 4.55 pin
 `a4d465832872ef47e29e58d6bcda54ff751007c8`; all other pins remain as on #12.
-Nothing here authorizes main-path vending or claims D2 acceptance.
+Nothing here authorizes main-path vending. Native qualification is recorded
+separately at exact tested source and fixture revisions.
 
 ## Boundary and route inventory
 

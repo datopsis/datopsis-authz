@@ -24,7 +24,9 @@ they are never mounted in the gateway. It only reads exact configured warehouse
 records, with verified HTTPS, no redirect, bounded responses and fixed-code
 output. Unit controls cover drift, outage, malformed/duplicate data, wrong
 identity and redirects. Native qualification supplies actual before/after and
-live-drift evidence on both CPUs; those results are pending.
+live-drift evidence on both CPUs: run 46404444010 passed before/after checks,
+refused deliberate live 3600 s drift, and passed the restored 900 s control.
+See [native evidence](phase-d-d2.md) for exact source/fixture provenance.
 
 This is an explicit refinement of the initial requested-and-returned lifetime
 mechanism: requested duration, STS endpoint and stored flags are not observable

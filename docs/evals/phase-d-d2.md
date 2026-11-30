@@ -1,6 +1,117 @@
 # Phase D2 evidence
 
-Status: **not qualified**. Source PR #14 is stacked on #12; the separate
+## Native qualification — 2026-11-30
+
+**All seven real D2 cases passed on native amd64 and arm64.** The complete
+[evidence summary](phase-d-d2-native.json) contains the extracted measurements
+and fixed status fields only; no credentials or tokens.
+
+- [Real D2 run 46404444010](https://github.com/datopsis/lakehouse-integration/actions/runs/46404444010):
+  integration `52a9d714daaa6f8671c599ab77ecb0d1b8a6b794`, exact authz
+  `3ca5532aa7087c4c1f98eed1a1eefbdf223c23d1`.
+- [Source run 46395346433](https://github.com/datopsis/datopsis-authz/actions/runs/46395346433):
+  the same authz source, both native CPUs. Hardened images/inventories/TLS,
+  C1-C8, S2, S3, all **35 serve adversarial cases**, and all **11 slice 4c engine
+  cases passed**. D2 contracts include zero management calls, original caller
+  JWT, obsolete-setting startup refusal, exact query/region checks, audit and
+  dependency outages, unhealthy clocks and concurrent classification changes.
+  These catalog/STS mocks remain separate from real D2 evidence.
+- Required Integration at `f08491e` passed both CPUs in run 46386267656;
+  subsequent Integration checks keep their actual per-head provenance.
+
+| Real D2 secure behavior | amd64 | arm64 |
+| --- | --- | --- |
+| D04 private catalog listener: PyIceberg, Sail-a, Sail-b, Trino refused before HTTP/JWT; no published listener; real Trino/PyIceberg controls | PASS | PASS |
+| D04 all 11 issuance inventory routes, four delegation variants; protected direct and unqualified Trino keyless; register refused | PASS | PASS |
+| D05 real expiry and tampered token/policy refusal, fresh control | PASS | PASS |
+| D06 refresh grant/live-group revocation with old JWT | PASS | PASS |
+| D06 restrict-first pending/draining/effective and old credential expiry | PASS | PASS |
+| Cache/contention measurements, both modes at 1/8/32 | PASS | PASS |
+| Operator profile before/after; live 3600 s drift refused; 900 s restored control; gateway has no operator credential | PASS | PASS |
+
+| Bound | amd64 | arm64 |
+| --- | ---: | ---: |
+| Grant revocation to new-issuance refusal (s) | 0.04466 | 0.04557 |
+| Live-group revocation to refusal (s) | 0.34902 | 0.35188 |
+| Measured old-credential residual (s) | 905.624 | 905.515 |
+| Pairwise measured clock bound at expiry (ms) | 131.110 | 132.640 |
+
+The residual is the observed refusal after waiting at the actual credential
+expiry plus the clock allowance, not a continuous measurement of the exact last
+accepted storage request. It is below the ~910 s acceptance bound.
+
+### Cache and singleton-path contention
+
+Workload alternates two principals with the same table permission. Samples per
+cell are 8/16/64 attempts at concurrency 1/8/32. Latencies include **all attempts,
+including refusals**; throughput counts successful issuances. The measurements
+cover the whole gateway path, not isolated row-lock hold time. Warm-cache STS
+counts exclude the explicit warm-up. Cache-off creates fresh sessions per
+issuance; it does not implement issuer B or promise a persistent per-user session.
+
+**amd64**
+
+| Cache | Concurrent | Success/attempts | Issued/s | p95 ms | Max ms | STS calls | STS/s | Sessions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| on | 1 | 8/8 | 8.75 | 241.0 | 241.0 | 0 | 0.00 | 1 |
+| on | 8 | 16/16 | 12.83 | 698.7 | 698.7 | 0 | 0.00 | 1 |
+| on | 32 | 59/64 | 15.12 | 2306.2 | 2365.2 | 0 | 0.00 | 1 |
+| off | 1 | 8/8 | 8.99 | 141.7 | 141.7 | 8 | 8.99 | 8 |
+| off | 8 | 16/16 | 15.44 | 487.7 | 487.7 | 16 | 15.44 | 16 |
+| off | 32 | 64/64 | 16.97 | 1897.6 | 1937.7 | 64 | 16.97 | 64 |
+
+**arm64**
+
+| Cache | Concurrent | Success/attempts | Issued/s | p95 ms | Max ms | STS calls | STS/s | Sessions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| on | 1 | 8/8 | 9.58 | 119.5 | 119.5 | 0 | 0.00 | 1 |
+| on | 8 | 16/16 | 14.87 | 650.5 | 650.5 | 0 | 0.00 | 1 |
+| on | 32 | 64/64 | 15.88 | 2073.9 | 2176.2 | 0 | 0.00 | 1 |
+| off | 1 | 8/8 | 8.30 | 136.0 | 136.0 | 8 | 8.30 | 8 |
+| off | 8 | 16/16 | 15.66 | 558.4 | 558.4 | 16 | 15.66 | 16 |
+| off | 32 | 64/64 | 16.11 | 2006.0 | 2076.6 | 64 | 16.11 | 64 |
+
+Cache-on retained one shared session and made zero STS calls during each
+measured cell. Cache-off made one STS call per attempt and produced 8/16/64
+distinct sessions. Small samples and shared CI resources do not establish
+production capacity or a statistically stable percentile.
+
+**Contention limitation reported to the coordinator before any redesign:**
+amd64 cache-on at concurrency 32 refused 5/64 requests without credentials,
+with fixed `issuance_failed` diagnostics; the exact subcause is not localized by
+that code. All other cells had zero refusals. Maximum observed latency was
+2.365 s, below 5 s, but revocation was measured separately from these load cells.
+This does **not** prove R <=5 s during concurrent saturation or larger loads.
+No serialization redesign or weakened freshness/security assertion was applied.
+
+### Gates and remaining scope
+
+Security gates remain honestly **RED**, without exemptions, on inherited
+quick-xml 0.40.1 (RUSTSEC-2026-0194/0195), libsqlite3-sys 0.37.0
+(RUSTSEC-2026-0459, shipped Lakekeeper), and thrift 0.23.0
+(CVE-2026-82458, Lakekeeper Grype/UBI). Parquet's finding is absent after the
+approved seven-package 58.4.2 patch; the lint advisory inventory is unchanged.
+Lint passes the exact lock verifier and 38 Python tests, but blocks on quick-xml.
+The native aggregate/required test therefore stays red despite passing secure
+behavior. No source or required-check result is represented as wholly green.
+
+Qualification does not authorize main vending cutover. Protected Trino bypass
+isolation and Sail credential consumption remain D3; issuer B, token broker,
+production gateway/Rauthy HA, multi-host production clock operations, extended
+load qualification, and the separate local Claude review are not verified here.
+The operator check is deploy/scheduled drift detection with alerts, not continuous
+attestation or a <=5 s profile-drift guarantee. Gateway outage is catalog outage;
+HA is a production prerequisite. Diagrams in both PRs include the gateway and
+operator boundary. Only sanitized Actions reports/logs were downloaded; all
+image builds, native runtimes and security scans ran in Actions.
+
+## Earlier qualification attempts
+
+The following history records failed/blocked attempts at their original pins;
+its pending statements describe those attempts and are superseded by the native
+qualification above.
+
+Initial status: **not qualified**. Source PR #14 is stacked on #12; the separate
 [integration PR #31](https://github.com/datopsis/lakehouse-integration/pull/31)
 contains the on-demand real-storage profile and topology. The gateway's design,
 owner/runtime login split, route inventory and production limits are in
