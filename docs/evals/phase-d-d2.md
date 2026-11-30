@@ -58,3 +58,22 @@ the gateway fixture pinned `https://s3:8333`. The integration correction pins
 the exact stored value after checking the intended service; strict gateway
 comparisons are unchanged. A new native run must establish successful issuance
 and the full secure-behavior cases before any D2 acceptance claim.
+
+## Post-patch qualification
+
+At authz `93347a669c4cf27e64ccb1f610757bbda151dffa`,
+[source run 46362542716](https://github.com/datopsis/datopsis-authz/actions/runs/46362542716)
+passed the exact lock verifier and all 30 Python tests. Dependency-audit blocks
+only quick-xml's two expected advisories; Parquet no longer appears. Both native
+hardened image builds, inventory and TLS smoke stages passed. Remaining native
+regressions and shipped-image gates require completion of that run.
+
+The matching [integration run 46362662167](https://github.com/datopsis/lakehouse-integration/actions/runs/46362662167)
+still failed its initial issuance valid control on both CPUs after the canonical
+endpoint correction. Therefore the endpoint difference was a real fixture defect
+but did not fully explain the refusal. All six D2 cases remain blocked; no
+performance or real-storage acceptance evidence was reached. Required Integration
+run 46362580917 passed. Fixed allowlisted refusal codes now distinguish issuance
+failure classes in durable audit and code-only logs without copying arbitrary
+errors or upstream data; the next profile captures clock/count diagnostics too.
+No authorization or provider checks were relaxed.

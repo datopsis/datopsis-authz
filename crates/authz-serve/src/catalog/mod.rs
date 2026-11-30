@@ -25,6 +25,46 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 const LIMIT: usize = 8 * 1024 * 1024;
+// Never copy arbitrary errors (which may carry upstream data) into diagnostics.
+fn issuance_refusal_code(error: &anyhow::Error) -> &'static str {
+    const CODES: &[(&str, &str)] = &[
+        ("clock evidence validation failed", "clock_evidence"),
+        ("live membership lookup failed", "live_membership"),
+        ("credential acquisition failed", "credential_provider"),
+        ("unclassified table", "unclassified_table"),
+        ("location not owned by table UUID", "unowned_location"),
+        ("protected direct table", "protected_direct_table"),
+        ("data permission denied", "data_permission"),
+        ("wrong or revoked team", "team_membership"),
+        ("unsafe storage profile", "storage_profile"),
+        ("unqualified storage endpoint", "profile_endpoint"),
+        ("credential endpoint mismatch", "credential_endpoint"),
+        ("missing storage credentials", "missing_credentials"),
+        ("credential prefix mismatch", "credential_prefix"),
+        ("invalid credential lifetime", "credential_lifetime"),
+        ("expiration disagreement", "credential_expiration"),
+        ("session policy scope mismatch", "credential_policy"),
+        ("credential forms disagree", "credential_forms"),
+        ("invalid storage config", "credential_config"),
+        ("external metadata location", "metadata_location"),
+        ("external or unknown file location", "metadata_location"),
+        ("unknown file location format", "metadata_location"),
+        ("stale live authorization", "stale_authorization"),
+        ("policy changed during acquisition", "policy_changed"),
+        ("issuance delivery deadline", "delivery_deadline"),
+    ];
+    error
+        .chain()
+        .filter_map(|cause| {
+            let message = cause.to_string();
+            CODES
+                .iter()
+                .find(|(text, _)| *text == message)
+                .map(|(_, code)| *code)
+        })
+        .last()
+        .unwrap_or("issuance_failed")
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
@@ -422,7 +462,12 @@ impl Gateway {
         tx.commit().await?;
         Ok(())
     }
-    async fn refuse_table(&self, id: &Identity, metadata: &Value) -> Result<()> {
+    async fn refuse_table(
+        &self,
+        id: &Identity,
+        metadata: &Value,
+        code: &'static str,
+    ) -> Result<()> {
         let table = metadata["metadata"]["table-uuid"]
             .as_str()
             .context("unknown table")?;
@@ -430,7 +475,7 @@ impl Gateway {
         let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
             .fetch_one(&mut *tx)
             .await?;
-        let result = json!({"policy_revision":revision,"table":store.catalog.get(table),"classification_known":store.catalog.contains_key(table)});
+        let result = json!({"policy_revision":revision,"table":store.catalog.get(table),"classification_known":store.catalog.contains_key(table),"refusal_code":code});
         Database::audit_result(
             &mut tx,
             &Check {
@@ -533,8 +578,10 @@ impl Gateway {
                     }
                     public["storage-credentials"] = envelope.storage;
                 }
-                Err(_) => {
-                    self.refuse_table(&id, &data).await?;
+                Err(error) => {
+                    let code = issuance_refusal_code(&error);
+                    self.refuse_table(&id, &data, code).await?;
+                    eprintln!("catalog issuance refused: {code}");
                     if route == Route::Credentials {
                         anyhow::bail!("issuance refused")
                     }
@@ -551,7 +598,8 @@ impl Gateway {
         route: Route,
         metadata: &Value,
     ) -> Result<provider::Envelope> {
-        let clock = clock::read(&self.clock_path, &self.clock_key)?;
+        let clock = clock::read(&self.clock_path, &self.clock_key)
+            .context("clock evidence validation failed")?;
         let table = metadata["metadata"]["table-uuid"]
             .as_str()
             .context("missing canonical table UUID")?;
@@ -560,7 +608,10 @@ impl Gateway {
             .context("missing table root")?;
         ensure!(authz_core::catalog::uuid(table), "invalid table UUID");
         validate_locations(metadata, root)?;
-        let groups = self.groups(id).await?;
+        let groups = self
+            .groups(id)
+            .await
+            .context("live membership lookup failed")?;
         let snapshot = self.db.snapshot().await?;
         let scope = self.eligible(&snapshot, table, warehouse, root, id, &groups)?;
         let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
@@ -591,7 +642,8 @@ impl Gateway {
                 duration: 900,
                 path: &acquisition_path,
             })
-            .await?;
+            .await
+            .context("credential acquisition failed")?;
         // Re-resolve metadata and live membership after acquisition. No old token
         // groups, names or pre-acquisition grant decision authorizes release.
         let meta_path = path.strip_suffix("/credentials").unwrap_or(path);
@@ -929,6 +981,19 @@ pub async fn run() -> Result<()> {
 #[cfg(test)]
 mod boundary_tests {
     use super::*;
+    #[test]
+    fn d06_refusal_diagnostics_never_copy_arbitrary_error_data() {
+        let error = anyhow::anyhow!("secret credential or upstream response")
+            .context("credential acquisition failed");
+        assert_eq!(issuance_refusal_code(&error), "credential_provider");
+        assert_eq!(
+            issuance_refusal_code(&anyhow::anyhow!("secret token")),
+            "issuance_failed"
+        );
+        let error =
+            anyhow::anyhow!("expiration disagreement").context("credential acquisition failed");
+        assert_eq!(issuance_refusal_code(&error), "credential_expiration");
+    }
     #[test]
     fn d04_external_or_unknown_metadata_file_locations_cannot_vend() {
         let root = "s3://lake/table";

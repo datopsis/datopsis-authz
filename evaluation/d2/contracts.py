@@ -160,6 +160,8 @@ def run(root, command, sql, post, env, binary, idp, record):
         def lifetime():
             for flag in ('long_lifetime','wrong_policy'):
                 state[flag]=True;no_credential(path=PATH+'/credentials');state[flag]=False
+                code=sql("SELECT result->>'refusal_code' FROM authz_audit WHERE reason='catalog_issuance_refused' ORDER BY id DESC LIMIT 1")
+                assert code == ('credential_lifetime' if flag=='long_lifetime' else 'credential_policy'),code
             expect_credential(PATH+'/credentials');return {'long_lifetime_and_broad_policy':'refused','valid_control':'PASS'}
         record('D05_long_lifetime_and_tampered_policy_refused_with_control',lifetime)
         def clocks():

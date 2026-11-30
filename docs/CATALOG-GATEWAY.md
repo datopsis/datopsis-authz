@@ -147,6 +147,11 @@ duration, issued-at and expiry, clock evidence ID, and a one-way access-key ID
 fingerprint for shared-session correlation. Never store credentials, raw access
 key IDs, bearer/session tokens or authorization headers. Audit refusals and
 state transitions through `authz_audit` with sanitized reasons/status/deadline.
+Issuance refusals include a fixed allowlisted `refusal_code` in the audit result
+and a code-only service diagnostic. Arbitrary error text or upstream response
+data is never copied into either diagnostic; unmatched failures use
+`issuance_failed`. This distinguishes policy, profile, lifetime, clock and
+dependency failures while retaining keyless fail-closed responses.
 
 `migrate` owns all tables/triggers and grants runtime only state SELECT/UPDATE
 and audit/issuance SELECT/INSERT. Extend #12's privilege checks to the new table:
