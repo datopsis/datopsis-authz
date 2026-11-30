@@ -34,7 +34,7 @@ def run(root, command, sql, post, env, binary, idp, record):
     command('openssl','pkey','-in',str(root/'key.pem'),'-pubout','-out',str(root/'clock-public.pem'))
     modulus = command('openssl','rsa','-in',str(root/'key.pem'),'-modulus','-noout').stdout.strip().split('=')[1]
     jwks = {'keys':[{'kty':'RSA','use':'sig','alg':'RS256','kid':'contract','n':encode(bytes.fromhex(modulus)).decode(),'e':'AQAB'}]}
-    state = {'catalog_down':False,'profile_down':False,'long_lifetime':False,'wrong_policy':False,'seen_register':0,'delay':None}
+    state = {'catalog_down':False,'profile_down':False,'long_lifetime':False,'wrong_policy':False,'seen_register':0,'credential_requests':0,'delay':None}
     class Upstream(BaseHTTPRequestHandler):
         def log_message(self,*_): pass
         def reply(self,body,status=200):
@@ -50,7 +50,8 @@ def run(root, command, sql, post, env, binary, idp, record):
             if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['delay'][0].set();state['delay'][1].wait(timeout=2)
             body={'metadata-location':ROOT+'/metadata/v1.json','metadata':{'table-uuid':T,'location':ROOT,'properties':{}}}
-            if self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
+            if self.path.endswith('/credentials') or self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
+                state['credential_requests']+=1
                 issued=int(time.time());expiry=issued+(3600 if state['long_lifetime'] else 900)
                 actions=['s3:GetObject','s3:GetObjectVersion']
                 policy={'Version':'2012-10-17','Statement':[
@@ -149,7 +150,9 @@ def run(root, command, sql, post, env, binary, idp, record):
             for item in json.loads((Path(__file__).parent/'routes.json').read_text())['issuance_routes']:
                 no_credential(path=item['path'].replace('{warehouse}',W),method=item['method'],bearer=unknown,body={'name':'new'} if item['method']=='POST' else None)
             mutate({'op':'unbind_trino','resource':{'kind':'Table','id':T}})
+            calls=state['credential_requests']
             no_credential();no_credential(path=PATH+'/credentials')
+            assert state['credential_requests']==calls,'credential endpoint contacted before classification'
             bind();expect_credential()
             return {'every_inventory_route_unknown_identity':'refused','unclassified_load_and_refresh':'keyless','valid_control':'PASS'}
         record('D04_every_route_unknown_identity_and_unclassified_table_are_keyless',unknown_routes)

@@ -494,24 +494,27 @@ impl Gateway {
                 .context("missing warehouse")?;
             upstream_path = format!("{path}?warehouse={w}");
         }
-        let (status, mut data) = self
+        // Lakekeeper ignores client-managed on /credentials. Never call that
+        // endpoint before eligibility, clock and lifetime-profile validation.
+        let preflight_path = if route == Route::Credentials {
+            path.strip_suffix("/credentials")
+                .context("invalid credentials path")?
+        } else {
+            &upstream_path
+        };
+        let (status, data) = self
             .upstream(
                 &method,
-                &upstream_path,
+                preflight_path,
                 &id.token,
-                body.as_ref(),
+                if route == Route::Credentials {
+                    None
+                } else {
+                    body.as_ref()
+                },
                 "client-managed",
             )
             .await?;
-        if route == Route::Credentials {
-            let metadata_path = path
-                .strip_suffix("/credentials")
-                .context("invalid credentials path")?;
-            data = self
-                .upstream("GET", metadata_path, &id.token, None, "client-managed")
-                .await?
-                .1;
-        }
         let mut public = public_response(route, &data)?;
         if route.issuance() {
             let outcome = self
