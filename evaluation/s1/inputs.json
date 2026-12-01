@@ -1,8 +1,8 @@
 {
   "rauthy-ubi": {
-    "revision": "52c3fec20beca1975467a9c955730082cef8bf46",
+    "revision": "b3351e41a1ff80e562676e4a67010095bf0306c9",
     "source_pr": "https://github.com/datopsis/rauthy-ubi/pull/3",
-    "status": "Coordinator-approved unmerged PR #3 test pin; verified FIDO serial 303, hash-keyed feed cache and PostgreSQL 18.7 fixture; known SvelteKit gate remains RED. A newer feed publication blocks builds until an approved refresh."
+    "status": "Coordinator-approved unmerged PR #3 test pin; verified FIDO serial 304, hash-keyed feed cache and PostgreSQL 18.7 fixture; known SvelteKit gate remains RED. A newer feed publication blocks builds until an approved refresh."
   },
   "postgresql-ubi": {
     "revision": "c31b5b8f53873c0e733d5271df45fba4643a4334"
