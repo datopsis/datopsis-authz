@@ -12,6 +12,10 @@ Lakekeeper `a8e013b`. Upstream-only observations are kept out of this repository
 Per-architecture CI verdicts for every case are recorded in the pull request that
 adds this review, from the actual native runs.
 
+**Status:** G1-G4 and the issuance lock contention are fixed in the follow-up
+fix PR (see [CATALOG-GATEWAY.md](../CATALOG-GATEWAY.md#adversarial-review-fixes-owner-decision-2026-11-30)); this
+review's tests are unchanged.
+
 ## Where the checks run
 
 No new CI job or step. Both suites run in the existing native jobs on both CPUs,

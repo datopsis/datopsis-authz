@@ -101,6 +101,35 @@ impl Database {
                 .await?;
         Ok(store)
     }
+    /// Graph and policy revision from one statement (one consistent row version).
+    pub async fn snapshot_with_revision(&self) -> anyhow::Result<(Store, i64)> {
+        let (Json(store), revision): (Json<Store>, i64) =
+            query_as("SELECT graph, revision FROM authz_state WHERE singleton")
+                .fetch_one(&self.0)
+                .await?;
+        Ok((store, revision))
+    }
+    /// The shared policy serialization lock, without loading the graph: every
+    /// mutation updates this row and so increments `revision`.
+    pub async fn serialize(&self) -> anyhow::Result<(Transaction<'_, Postgres>, i64)> {
+        let mut tx = self.0.begin().await?;
+        query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await?;
+        let (revision,): (i64,) =
+            query_as("SELECT revision FROM authz_state WHERE singleton FOR UPDATE")
+                .fetch_one(&mut *tx)
+                .await?;
+        Ok((tx, revision))
+    }
+    /// A bounded transaction for append-only audit rows; takes no policy lock.
+    pub async fn append(&self) -> anyhow::Result<Transaction<'_, Postgres>> {
+        let mut tx = self.0.begin().await?;
+        query("SET LOCAL statement_timeout = '2s'")
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
     pub async fn locked(&self) -> anyhow::Result<(Transaction<'_, Postgres>, Store)> {
         let mut tx = self.0.begin().await?;
         query("SET LOCAL statement_timeout = '2s'")

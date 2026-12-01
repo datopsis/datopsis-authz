@@ -399,3 +399,88 @@ bytes/headers. This permits Trino's view-before-table probe without treating
 absence as forbidden. No issuance is attempted for a 404, and refusal audit must
 commit first. Unknown routes remain refused; config absence/rename still returns
 a fixed audited refusal rather than an unbound prefix.
+
+## Adversarial review fixes (owner decision 2026-11-30)
+
+The [D2 adversarial review](evals/phase-d-d2-adversarial-review.md) findings G1-G4
+and the issuance lock contention behind the 5/64 cache-on refusals are fixed. The
+review's tests are unchanged and now pass.
+
+**Location containment (G1).** A location is contained only if it is the canonical
+root itself or a canonical path below it: exact lower-case `s3://` and root text,
+no empty, `.` or `..` segments, no `%2e`/`%2f`/`%5c`/`%25` (any case), no
+backslash or control characters. One trailing slash is tolerated. Every
+location-shaped string (`scheme:/…`, any scheme or case) anywhere in the metadata
+response is checked, not only known keys. The legacy `write.folder-storage.path`
+and format-v1 `manifests` lists are explicit location fields. Any other value,
+including `s3a://`, `S3://`, `file:` and `gs://`, keeps the table keyless.
+Ordinary percent-encoded partition values (for example `%20`) remain valid.
+
+**Verified-caller refusal audit (G2).** Once a token is verified, the request's
+principal is recorded for the handler. Any later refusal not already audited is
+appended as `catalog_request_refused` under that principal, with a 1 s bound and
+no rate limit. This includes handler timeouts. Invalid-token refusals keep the
+existing token bucket (burst 50, 20/s), which verified refusals never draw on.
+If the audit write itself fails, the request is still refused and a fixed
+`catalog_refusal_audit_failed` line is logged.
+
+**Refusal codes (G3).** Each reachable step has a fixed code. These include
+`catalog_reread_timeout`, `catalog_reread_unavailable`,
+`catalog_identity_changed`, `live_membership_recheck`, `final_clock_evidence`,
+`scope_changed`, `expired_before_release`, `authorization_state`,
+`authorization_evaluation`, `issuance_ledger`, `unowned_warehouse`,
+`table_uuid`, `table_root`, `classification_state`, `create_keyless` and
+`system_clock`. A step context wins over a shared transport or clock cause
+(`upstream_refused`, `upstream_oversized`, `clock_unhealthy`, …). Those shared
+codes appear only when no step context exists. `issuance_failed` remains only
+for an unmatched failure. No error text is copied.
+
+**Clock evidence (G4).** The JWT header and claims are parsed with the
+duplicate-key-rejecting parser before verification. A duplicate key at any
+level (header, claims, `nodes`, one observation) refuses.
+
+**Shorter issuance critical section.** Previously the final transaction held the
+singleton `authz_state … FOR UPDATE` lock while loading and deserializing the
+whole graph, re-running Cedar and re-verifying the clock signature. Every refusal
+audit took the same lock. Lakekeeper authorizes each catalog call through serve
+`/decide`, which needs that lock too, so the post-acquisition catalog re-read
+queued behind the gateway's own final transactions.
+
+The order is now:
+
+1. Read graph and revision from one statement.
+2. Decide and acquire the credential.
+3. Re-read catalog metadata and compare UUID/root.
+4. Re-check live groups.
+5. Re-evaluate scope against the same graph with the fresh groups.
+6. Read and verify the final clock evidence.
+
+Only then does the gateway take the lock, and only with
+`SELECT revision … FOR UPDATE`. Inside it, it checks that live authorization is
+under 500 ms old, that the revision equals the acquisition revision, the clock
+evidence validity at the current time, and token and credential expiry. It then
+appends the ledger and issuance audit and commits. No network call, graph load,
+Cedar evaluation or signature verification happens inside the lock.
+
+Every policy, classification and restriction mutation updates that row, so its
+revision increments. An unchanged revision therefore proves that the graph used
+at acquisition is still current. Restrictions still serialize with issuance on
+the same row:
+
+- If issuance wins, its expiry is in the ledger before the restriction computes
+  its drain.
+- If the restriction wins, issuance refuses with `policy_changed`.
+
+Audit still commits before credential bytes leave, and the R <= 5 s and
+delivery-deadline checks are unchanged. Refusal audits append in their own
+bounded transaction without the lock. The initial revision is now read
+atomically with the graph (review O5), and the issuance audit records both clock
+evidence IDs (O3).
+
+Expected effect: the lock hold per issuance drops to one row lock, two inserts
+and a commit, and refusals add no lock holds. Re-reads should no longer stack
+behind gateway issuance transactions. Serve `/decide` still serializes on the
+lock for its own audit, so the 1 s re-read timeout remains a bound under heavy
+load. That case now refuses with `catalog_reread_timeout`. The 1/8/32 cache-on
+and cache-off cells must be re-measured on both CPUs; no improvement is claimed
+from mocks.

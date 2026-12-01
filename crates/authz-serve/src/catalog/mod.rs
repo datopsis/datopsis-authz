@@ -18,7 +18,7 @@ use provider::{CredentialProvider, LakekeeperVended, Scope};
 use routes::Route;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx_core::{query::query, query_as::query_as};
+use sqlx_core::query::query;
 use std::{
     collections::BTreeMap,
     sync::Arc,
@@ -63,18 +63,81 @@ fn issuance_refusal_code(error: &anyhow::Error) -> &'static str {
         ("stale live authorization", "stale_authorization"),
         ("policy changed during acquisition", "policy_changed"),
         ("issuance delivery deadline", "delivery_deadline"),
+        // Every reachable step after preflight has its own fixed code (review G3).
+        ("catalog identity changed", "catalog_identity_changed"),
+        ("catalog re-read timed out", "catalog_reread_timeout"),
+        ("catalog re-read unavailable", "catalog_reread_unavailable"),
+        ("live membership recheck failed", "live_membership_recheck"),
+        (
+            "final clock evidence validation failed",
+            "final_clock_evidence",
+        ),
+        ("scope changed", "scope_changed"),
+        ("expired identity or credential", "expired_before_release"),
+        ("inconsistent classification state", "classification_state"),
+        ("warehouse not owned", "unowned_warehouse"),
+        ("invalid table UUID", "table_uuid"),
+        ("missing canonical table UUID", "table_uuid"),
+        ("missing table root", "table_root"),
+        ("missing binding", "unclassified_table"),
+        ("authorization state unavailable", "authorization_state"),
+        (
+            "authorization evaluation failed",
+            "authorization_evaluation",
+        ),
+        ("issuance ledger write failed", "issuance_ledger"),
+        (
+            "new table remains keyless until server binding",
+            "create_keyless",
+        ),
+        ("system clock unavailable", "system_clock"),
     ];
-    error
-        .chain()
-        .filter_map(|cause| {
-            let message = cause.to_string();
-            CODES
-                .iter()
-                .find(|(text, _)| *text == message)
-                .map(|(_, code)| *code)
-        })
-        .last()
+    // Transport/clock causes shared by several steps: used only when no step
+    // context identifies where they happened.
+    const GENERIC: &[(&str, &str)] = &[
+        ("upstream refused", "upstream_refused"),
+        ("oversized upstream response", "upstream_oversized"),
+        ("upstream redirect refused", "upstream_redirect"),
+        ("unhealthy clock", "clock_unhealthy"),
+        ("clock validity", "clock_validity"),
+        ("clock observations missing", "clock_observations"),
+        ("missing clock node", "clock_observations"),
+        ("clock binding", "clock_binding"),
+        ("clock evidence ID", "clock_evidence_id"),
+        ("oversized clock evidence", "clock_oversized"),
+    ];
+    let innermost = |table: &[(&'static str, &'static str)]| {
+        error
+            .chain()
+            .filter_map(|cause| {
+                let message = cause.to_string();
+                table
+                    .iter()
+                    .find(|(text, _)| *text == message)
+                    .map(|(_, code)| *code)
+            })
+            .last()
+    };
+    innermost(CODES)
+        .or_else(|| innermost(GENERIC))
         .unwrap_or("issuance_failed")
+}
+fn timed_out(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_timeout)
+    })
+}
+/// Per-request admission state shared with the handler so a refusal of a
+/// verified caller is always audited under that principal (review G2).
+#[derive(Default)]
+struct Admission {
+    principal: Option<String>,
+    audited: bool,
+}
+fn admitted(slot: &std::sync::Mutex<Admission>) -> std::sync::MutexGuard<'_, Admission> {
+    slot.lock().unwrap_or_else(|e| e.into_inner())
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -433,7 +496,8 @@ impl Gateway {
                     deny: false,
                     action: action.into(),
                     resource: Resource::new("Table", table),
-                })?
+                })
+                .context("authorization evaluation failed")?
                 .allowed)
         };
         ensure!(allow("read_data")?, "data permission denied");
@@ -443,14 +507,13 @@ impl Gateway {
             Scope::Read
         })
     }
-    async fn refusal(&self, route: &str, id: Option<&Identity>) -> Result<()> {
-        let (mut tx, _) = self.db.locked().await?;
+    async fn refusal(&self, route: &str, principal: Option<&str>) -> Result<()> {
+        // An append-only audit row needs no policy serialization lock.
+        let mut tx = self.db.append().await?;
         Database::audit(
             &mut tx,
             &Check {
-                principal: id
-                    .map(|i| i.principal.clone())
-                    .unwrap_or("unauthenticated".into()),
+                principal: principal.unwrap_or("unauthenticated").to_owned(),
                 groups: vec![],
                 deny: true,
                 action: "catalog:issuance".into(),
@@ -475,10 +538,8 @@ impl Gateway {
         let table = metadata["metadata"]["table-uuid"]
             .as_str()
             .context("unknown table")?;
-        let (mut tx, store) = self.db.locked().await?;
-        let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
-            .fetch_one(&mut *tx)
-            .await?;
+        let (store, revision) = self.db.snapshot_with_revision().await?;
+        let mut tx = self.db.append().await?;
         let result = json!({"policy_revision":revision,"table":store.catalog.get(table),"classification_known":store.catalog.contains_key(table),"refusal_code":code});
         Database::audit_result(
             &mut tx,
@@ -500,7 +561,11 @@ impl Gateway {
         tx.commit().await?;
         Ok(())
     }
-    async fn execute(&self, request: HttpRequest) -> Result<Response> {
+    async fn execute(
+        &self,
+        request: HttpRequest,
+        slot: &std::sync::Mutex<Admission>,
+    ) -> Result<Response> {
         let _permit = self.limit.try_acquire().context("catalog saturated")?;
         let method = request.method().to_string();
         let path = request.uri().path().to_string();
@@ -508,9 +573,11 @@ impl Gateway {
         // Qualification exposes no arbitrary query forwarding, redirect or SSRF.
         routes::validate_query(route, request.uri().query())?;
         let id = self.identity(request.headers()).await?;
+        admitted(slot).principal = Some(id.principal.clone());
         if route == Route::Register {
-            self.refusal("catalog_direct_register_refused", Some(&id))
+            self.refusal("catalog_direct_register_refused", Some(&id.principal))
                 .await?;
+            admitted(slot).audited = true;
             anyhow::bail!("direct register refused");
         }
         let request_body = to_bytes(request.into_body(), LIMIT).await?;
@@ -569,14 +636,16 @@ impl Gateway {
                 Ok((status, _)) => *status == StatusCode::NOT_FOUND,
             };
         if config_failed {
-            self.refusal("catalog_config_upstream_refused", Some(&id))
+            self.refusal("catalog_config_upstream_refused", Some(&id.principal))
                 .await?;
+            admitted(slot).audited = true;
             eprintln!("catalog request refused: config_upstream_refused");
             anyhow::bail!("config upstream refused");
         }
         let (status, data) = upstream?;
         if status == StatusCode::NOT_FOUND {
-            self.refusal("catalog_not_found", Some(&id)).await?;
+            self.refusal("catalog_not_found", Some(&id.principal))
+                .await?;
             let kind = if route == Route::View {
                 "NoSuchViewException"
             } else if path.contains("/tables/") || path.ends_with("/tables") {
@@ -600,8 +669,9 @@ impl Gateway {
                 .or_else(|| data.get("defaults").and_then(|v| v.get("prefix")))
                 .and_then(Value::as_str);
             if prefix != Some(warehouse.as_str()) {
-                self.refusal("catalog_config_prefix_mismatch", Some(&id))
+                self.refusal("catalog_config_prefix_mismatch", Some(&id.principal))
                     .await?;
+                admitted(slot).audited = true;
                 eprintln!("catalog request refused: config_prefix_mismatch");
                 anyhow::bail!("config prefix mismatch");
             }
@@ -629,6 +699,7 @@ impl Gateway {
                     self.refuse_table(&id, &data, code).await?;
                     eprintln!("catalog issuance refused: {code}");
                     if route == Route::Credentials {
+                        admitted(slot).audited = true;
                         anyhow::bail!("issuance refused")
                     }
                 }
@@ -658,11 +729,14 @@ impl Gateway {
             .groups(id)
             .await
             .context("live membership lookup failed")?;
-        let snapshot = self.db.snapshot().await?;
+        // Store and revision come from one statement: an unchanged revision under
+        // the final lock proves this exact store is still current.
+        let (snapshot, revision) = self
+            .db
+            .snapshot_with_revision()
+            .await
+            .context("authorization state unavailable")?;
         let scope = self.eligible(&snapshot, table, warehouse, root, id, &groups)?;
-        let (revision,): (i64,) = query_as("SELECT revision FROM authz_state WHERE singleton")
-            .fetch_one(&self.db.0)
-            .await?;
         let binding = snapshot.catalog.get(table).context("missing binding")?;
         let acquisition_path = if route == Route::Create {
             // Read credentials only after the newly created table is explicitly classified.
@@ -673,7 +747,10 @@ impl Gateway {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let correlation = format!(
             "{}-{}-{}",
-            SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .context("system clock unavailable")?
+                .as_nanos(),
             std::process::id(),
             SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
@@ -692,11 +769,24 @@ impl Gateway {
             .context("credential acquisition failed")?;
         // Re-resolve metadata and live membership after acquisition. No old token
         // groups, names or pre-acquisition grant decision authorizes release.
+        // Every dependency call and all signature/Cedar work happen before the
+        // serialization lock; the locked section below only compares the policy
+        // revision and appends the ledger/audit rows (review: lock contention).
         let meta_path = path.strip_suffix("/credentials").unwrap_or(path);
-        let final_meta = self
+        let final_meta = match self
             .upstream("GET", meta_path, &id.token, None, "client-managed")
-            .await?
-            .1;
+            .await
+        {
+            Ok((_, value)) => value,
+            Err(error) => {
+                let step = if timed_out(&error) {
+                    "catalog re-read timed out"
+                } else {
+                    "catalog re-read unavailable"
+                };
+                return Err(error.context(step));
+            }
+        };
         ensure!(
             final_meta["metadata"]["table-uuid"] == table
                 && final_meta["metadata"]["location"] == root,
@@ -704,34 +794,48 @@ impl Gateway {
         );
         validate_locations(&final_meta, root)?;
         let fresh = Instant::now();
-        let groups = self.groups(id).await?;
-        let (mut tx, store) = self.db.locked().await?;
+        let groups = self
+            .groups(id)
+            .await
+            .context("live membership recheck failed")?;
+        // Same store as acquisition (proven by the revision check under the lock),
+        // re-evaluated with the fresh live groups.
+        ensure!(
+            self.eligible(&snapshot, table, warehouse, root, id, &groups)? == scope,
+            "scope changed"
+        );
+        let final_clock = clock::read(&self.clock_path, &self.clock_key)
+            .context("final clock evidence validation failed")?;
+        let (mut tx, final_revision) = self
+            .db
+            .serialize()
+            .await
+            .context("authorization state unavailable")?;
         ensure!(
             fresh.elapsed() < Duration::from_millis(500),
             "stale live authorization"
         );
-        let (final_revision,): (i64,) =
-            query_as("SELECT revision FROM authz_state WHERE singleton")
-                .fetch_one(&mut *tx)
-                .await?;
         ensure!(
             final_revision == revision,
             "policy changed during acquisition"
         );
-        ensure!(
-            self.eligible(&store, table, warehouse, root, id, &groups)? == scope,
-            "scope changed"
-        );
-        let final_clock = clock::read(&self.clock_path, &self.clock_key)?;
-        let timestamp = now()?;
+        let timestamp = now().context("system clock unavailable")?;
+        final_clock
+            .validate(timestamp)
+            .context("final clock evidence validation failed")?;
         ensure!(
             timestamp < id.exp && timestamp < envelope.expires_at,
             "expired identity or credential"
         );
-        query("INSERT INTO authz_credential_issuance(table_uuid,warehouse,root,scope,principal,client,team,identity_kind,policy_revision,correlation_id,route,provider,requested_duration,issued_at,expires_at,clock_evidence_id,session_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'lakekeeper',900,$12,$13,$14,$15)")
-            .bind(table).bind(warehouse).bind(root).bind(scope.name()).bind(&id.principal).bind(&id.client).bind(&id.team).bind(if id.enforcing{"enforcing"}else{"direct"}).bind(revision).bind(&correlation).bind(route.name()).bind(i64::try_from(envelope.issued_at)?).bind(i64::try_from(envelope.expires_at)?).bind(&final_clock.jti).bind(&envelope.fingerprint).execute(&mut *tx).await?;
-        Database::audit_result(&mut tx,&Check{principal:id.principal.clone(),groups,deny:false,action:"catalog:issuance".into(),resource:Resource::new("Table",table)},&Verdict{allowed:true,policies:vec![]},"catalog_credential_issued",Some(&json!({"correlation_id":correlation,"revision":revision,"expires_at":envelope.expires_at,"clock_evidence_id":clock.jti,"requested_duration":900,"requested_duration_basis":"reviewed_profile_operator_check","live_profile_checked":false}))).await?;
-        tx.commit().await?;
+        async {
+            query("INSERT INTO authz_credential_issuance(table_uuid,warehouse,root,scope,principal,client,team,identity_kind,policy_revision,correlation_id,route,provider,requested_duration,issued_at,expires_at,clock_evidence_id,session_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'lakekeeper',900,$12,$13,$14,$15)")
+                .bind(table).bind(warehouse).bind(root).bind(scope.name()).bind(&id.principal).bind(&id.client).bind(&id.team).bind(if id.enforcing{"enforcing"}else{"direct"}).bind(revision).bind(&correlation).bind(route.name()).bind(i64::try_from(envelope.issued_at)?).bind(i64::try_from(envelope.expires_at)?).bind(&final_clock.jti).bind(&envelope.fingerprint).execute(&mut *tx).await?;
+            Database::audit_result(&mut tx,&Check{principal:id.principal.clone(),groups,deny:false,action:"catalog:issuance".into(),resource:Resource::new("Table",table)},&Verdict{allowed:true,policies:vec![]},"catalog_credential_issued",Some(&json!({"correlation_id":correlation,"revision":revision,"expires_at":envelope.expires_at,"clock_evidence_id":final_clock.jti,"acquisition_clock_evidence_id":clock.jti,"requested_duration":900,"requested_duration_basis":"reviewed_profile_operator_check","live_profile_checked":false}))).await?;
+            tx.commit().await?;
+            anyhow::Ok(())
+        }
+        .await
+        .context("issuance ledger write failed")?;
         ensure!(
             fresh.elapsed() < Duration::from_secs(1),
             "issuance delivery deadline"
@@ -789,38 +893,82 @@ fn scrub_properties(value: &mut Value) {
         }
     }
 }
+/// Iceberg/Lakekeeper fields that name a file or directory location.
+const LOCATION_KEYS: &[&str] = &[
+    "location",
+    "metadata-location",
+    "metadata-file",
+    "manifest-list",
+    "manifest-path",
+    "file-path",
+    "file_path",
+    "statistics-path",
+    "partition-statistics-path",
+    "write.data.path",
+    "write.metadata.path",
+    "write.object-storage.path",
+    // Legacy data-location property, still honoured by Iceberg location providers.
+    "write.folder-storage.path",
+];
+/// `scheme:/...` in any letter case, e.g. `s3://`, `S3://`, `s3a://`, `file:/`.
+fn looks_like_location(value: &str) -> bool {
+    value.split_once(':').is_some_and(|(scheme, rest)| {
+        rest.starts_with('/')
+            && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    })
+}
+/// True only for the canonical root itself or a canonical path below it: exact
+/// `s3://` scheme and root text, no empty, `.` or `..` segments, no encoded
+/// dot/separator/percent and no backslash or control characters (review G1).
+fn contained(path: &str, root: &str) -> bool {
+    if path == root {
+        return true;
+    }
+    let Some(rest) = path
+        .strip_prefix(root)
+        .and_then(|rest| rest.strip_prefix('/'))
+    else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let lower = rest.to_ascii_lowercase();
+    !rest.is_empty()
+        && !["%2e", "%2f", "%5c", "%25"]
+            .iter()
+            .any(|e| lower.contains(e))
+        && rest.split('/').all(|segment| {
+            !segment.is_empty()
+                && segment != "."
+                && segment != ".."
+                && !segment.chars().any(|c| c == '\\' || c.is_control())
+        })
+}
 fn validate_locations(value: &Value, root: &str) -> Result<()> {
+    ensure!(
+        authz_core::catalog::root(root),
+        "external metadata location"
+    );
     if let Some(s) = value.as_str()
-        && s.starts_with("s3://")
+        && looks_like_location(s)
     {
-        ensure!(
-            s == root || s.starts_with(&(root.to_owned() + "/")),
-            "external metadata location"
-        );
+        ensure!(contained(s, root), "external metadata location");
     }
     if let Some(m) = value.as_object() {
         for (k, v) in m {
             if k != "config" && k != "storage-credentials" {
-                if matches!(
-                    k.as_str(),
-                    "location"
-                        | "metadata-location"
-                        | "metadata-file"
-                        | "manifest-list"
-                        | "manifest-path"
-                        | "file-path"
-                        | "file_path"
-                        | "statistics-path"
-                        | "partition-statistics-path"
-                        | "write.data.path"
-                        | "write.metadata.path"
-                        | "write.object-storage.path"
-                ) {
+                if LOCATION_KEYS.contains(&k.as_str()) {
                     let path = v.as_str().context("unknown file location format")?;
-                    ensure!(
-                        path == root || path.starts_with(&(root.to_owned() + "/")),
-                        "external or unknown file location"
-                    );
+                    ensure!(contained(path, root), "external or unknown file location");
+                }
+                if k == "manifests" {
+                    // Format v1 snapshot manifest list: absolute paths only.
+                    for item in v.as_array().context("unknown file location format")? {
+                        let path = item.as_str().context("unknown file location format")?;
+                        ensure!(contained(path, root), "external or unknown file location");
+                    }
                 }
                 validate_locations(v, root)?
             }
@@ -876,18 +1024,38 @@ fn public_response(route: Route, value: &Value) -> Result<Value> {
 }
 async fn handle(State(g): State<Arc<Gateway>>, request: HttpRequest) -> Response {
     let missing_identity = !request.headers().contains_key("authorization");
-    match tokio::time::timeout(Duration::from_secs(3), g.execute(request)).await {
+    let slot = std::sync::Mutex::new(Admission::default());
+    match tokio::time::timeout(Duration::from_secs(3), g.execute(request, &slot)).await {
         Ok(Ok(response)) => response,
         _ => {
-            match crate::gateway::take_unauthenticated_audit(Instant::now()) {
-                Ok(()) => {
-                    let _ = tokio::time::timeout(
-                        Duration::from_millis(500),
-                        g.refusal("catalog_request_refused", None),
+            let (principal, audited) = {
+                let state = admitted(&slot);
+                (state.principal.clone(), state.audited)
+            };
+            match principal {
+                // A verified caller's refusal is always audited under its principal,
+                // never from the invalid-token budget (review G2).
+                Some(_) if audited => (),
+                Some(principal) => {
+                    let audit = tokio::time::timeout(
+                        Duration::from_secs(1),
+                        g.refusal("catalog_request_refused", Some(&principal)),
                     )
                     .await;
+                    if !matches!(audit, Ok(Ok(()))) {
+                        eprintln!("catalog_refusal_audit_failed");
+                    }
                 }
-                Err(suppressed) => eprintln!("catalog_audit_suppressed total={suppressed}"),
+                None => match crate::gateway::take_unauthenticated_audit(Instant::now()) {
+                    Ok(()) => {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(500),
+                            g.refusal("catalog_request_refused", None),
+                        )
+                        .await;
+                    }
+                    Err(suppressed) => eprintln!("catalog_audit_suppressed total={suppressed}"),
+                },
             }
             (
                 if missing_identity {
@@ -1075,6 +1243,101 @@ mod boundary_tests {
         let error =
             anyhow::anyhow!("expiration disagreement").context("credential acquisition failed");
         assert_eq!(issuance_refusal_code(&error), "credential_expiration");
+    }
+    #[test]
+    fn d06_step_context_codes_win_over_shared_transport_and_clock_causes() {
+        let step = |inner: &str, outer: &'static str| {
+            issuance_refusal_code(&anyhow::anyhow!(inner.to_owned()).context(outer))
+        };
+        assert_eq!(
+            step("upstream refused", "catalog re-read unavailable"),
+            "catalog_reread_unavailable"
+        );
+        assert_eq!(
+            step("operation timed out", "catalog re-read timed out"),
+            "catalog_reread_timeout"
+        );
+        assert_eq!(
+            step("upstream refused", "live membership recheck failed"),
+            "live_membership_recheck"
+        );
+        assert_eq!(
+            step("unhealthy clock", "final clock evidence validation failed"),
+            "final_clock_evidence"
+        );
+        assert_eq!(
+            step("unhealthy clock", "clock evidence validation failed"),
+            "clock_evidence"
+        );
+        assert_eq!(
+            step("expiration disagreement", "credential acquisition failed"),
+            "credential_expiration"
+        );
+        assert_eq!(
+            step("upstream refused", "credential acquisition failed"),
+            "credential_provider"
+        );
+        assert_eq!(
+            issuance_refusal_code(&anyhow::anyhow!("upstream refused")),
+            "upstream_refused"
+        );
+    }
+    #[test]
+    fn d04_canonical_contained_layouts_including_encoded_partition_values_still_vend() {
+        let root = "s3://lake/phase-d/00000000-0000-0000-0000-000000000002";
+        for path in [
+            root.to_owned(),
+            format!("{root}/data/region=us%20east/f.parquet"),
+            format!("{root}/data/"),
+            format!("{root}/metadata/00001-x.metadata.json"),
+        ] {
+            assert!(
+                validate_locations(
+                    &json!({"metadata":{"location":root,"properties":{"write.data.path":path}}}),
+                    root
+                )
+                .is_ok(),
+                "{path}"
+            );
+        }
+        for path in [
+            format!("{root}/data/%2e%2e/x"),
+            format!("{root}/data/%2F/x"),
+            format!("{root}/data/%252e/x"),
+            format!("{root}//data"),
+            format!("{root}/./data"),
+            format!("{root}/data\\..\\x"),
+            format!("file:{root}"),
+            "s3n://lake/phase-d/x".into(),
+        ] {
+            assert!(
+                validate_locations(
+                    &json!({"metadata":{"location":root,"properties":{"write.data.path":path}}}),
+                    root
+                )
+                .is_err(),
+                "{path}"
+            );
+        }
+        // Any location-shaped value counts, whatever its key; v1 manifests must be strings.
+        assert!(
+            validate_locations(
+                &json!({"metadata":{"summary":{"x":"gs://lake/other"}}}),
+                root
+            )
+            .is_err()
+        );
+        assert!(
+            validate_locations(&json!({"metadata":{"snapshots":[{"manifests":[1]}]}}), root)
+                .is_err()
+        );
+        assert!(
+            validate_locations(
+                &json!({"metadata":{"snapshots":[{"manifests":[format!("{root}/m.avro")]}]}}),
+                root
+            )
+            .is_ok()
+        );
     }
     #[test]
     fn d04_external_or_unknown_metadata_file_locations_cannot_vend() {

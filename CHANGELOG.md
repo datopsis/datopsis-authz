@@ -1,5 +1,13 @@
 # Changelog
 
+## Phase D D2 review fixes — 2026-11-30
+
+- Fix catalog gateway review findings G1-G4: canonical location containment,
+  durable verified-caller refusal audit outside the invalid-token budget, fixed
+  per-step issuance refusal codes, and duplicate-key-rejecting clock evidence.
+- Shorten the issuance critical section to a revision row lock plus ledger/audit
+  appends; refusal audits no longer take the policy serialization lock.
+
 ## Owner decisions — 2026-11-27
 
 - Upgrade axum-server 0.7.3 to the latest non-yanked 0.9 patch, 0.9.2, in both

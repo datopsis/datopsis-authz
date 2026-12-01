@@ -65,13 +65,72 @@ pub fn read(path: &str, key: &DecodingKey) -> Result<Evidence> {
     validation.set_issuer(&["datopsis-clock-collector"]);
     validation.set_audience(&["catalog-gateway"]);
     validation.set_required_spec_claims(&["iss", "aud", "iat", "exp", "jti"]);
-    let e = decode::<Evidence>(std::str::from_utf8(&bytes)?.trim(), key, &validation)?.claims;
+    let token = std::str::from_utf8(&bytes)?.trim();
+    strict(token)?;
+    let e = decode::<Evidence>(token, key, &validation)?.claims;
     e.validate(super::now()?)?;
     Ok(e)
+}
+/// Header and claims must be unambiguous JSON: a duplicate key at any level
+/// (claims, `nodes`, an observation) refuses instead of last-value-wins (review G4).
+fn strict(token: &str) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let parts: Vec<_> = token.split('.').collect();
+    ensure!(parts.len() == 3, "malformed clock evidence");
+    for part in &parts[..2] {
+        super::json::parse(&URL_SAFE_NO_PAD.decode(part)?)?;
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    fn token(header: &str, claims: &str) -> String {
+        format!(
+            "{}.{}.signature",
+            URL_SAFE_NO_PAD.encode(header),
+            URL_SAFE_NO_PAD.encode(claims)
+        )
+    }
+    #[test]
+    fn d06_clock_evidence_refuses_duplicate_keys_at_every_level() {
+        let header = r#"{"alg":"RS256","typ":"JWT"}"#;
+        let node = r#"{"measured_at":100,"offset_us":0,"uncertainty_us":1000}"#;
+        let nodes =
+            format!(r#"{{"gateway":{node},"lakekeeper":{node},"sts":{node},"storage":{node}}}"#);
+        let claims = |prefix: &str, nodes: &str| {
+            format!(
+                r#"{{{prefix}"iss":"datopsis-clock-collector","aud":"catalog-gateway","iat":100,"exp":103,"jti":"x","nodes":{nodes}}}"#
+            )
+        };
+        assert!(strict(&token(header, &claims("", &nodes))).is_ok());
+        for bad in [
+            token(r#"{"alg":"RS256","alg":"none"}"#, &claims("", &nodes)),
+            token(header, &claims(r#""exp":999999,"#, &nodes)),
+            token(
+                header,
+                &claims(
+                    "",
+                    &nodes.replacen("{", &format!("{{\"gateway\":{node},"), 1),
+                ),
+            ),
+            token(
+                header,
+                &claims(
+                    "",
+                    &nodes.replacen(
+                        "\"offset_us\":0",
+                        "\"offset_us\":0,\"offset_us\":4000000",
+                        1,
+                    ),
+                ),
+            ),
+            "only.two".into(),
+        ] {
+            assert!(strict(&bad).is_err(), "{bad}");
+        }
+    }
     fn control() -> Evidence {
         serde_json::from_value(serde_json::json!({"iss":"datopsis-clock-collector","aud":"catalog-gateway","iat":100,"exp":103,"jti":"observation-100","nodes": {
             "gateway":{"measured_at":100,"offset_us":0,"uncertainty_us":1000},
