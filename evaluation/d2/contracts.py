@@ -262,6 +262,9 @@ def run(root, command, sql, post, env, binary, idp, record):
         adversarial=importlib.util.module_from_spec(spec);spec.loader.exec_module(adversarial)
         review=SimpleNamespace(W=W,T=T,ROOT=ROOT,PATH=PATH,root=root,origin=origin,gateway_port=gateway_port,client_ctx=client_ctx,state=state,idp=idp,clock_mode=clock_mode,
                                sql=sql,post=post,mutate=mutate,bind=bind,request=request,token=token,jwt=jwt,has_credential=has_credential,expect_credential=expect_credential,record=record)
+        spec_codes=importlib.util.spec_from_file_location('catalog_refusal_codes',Path(__file__).parent/'refusal_codes.py')
+        codes=importlib.util.module_from_spec(spec_codes);spec_codes.loader.exec_module(codes)
+        codes.run(review)
         adversarial.before_restriction(review)
         def racing_restriction():
             expect_credential();entered,release=threading.Event(),threading.Event();state['delay']=(entered,release)

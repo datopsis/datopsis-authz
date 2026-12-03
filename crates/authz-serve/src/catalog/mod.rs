@@ -2,6 +2,7 @@
 mod clock;
 pub(crate) mod json;
 mod provider;
+mod refusal;
 mod routes;
 use crate::database::Database;
 use anyhow::{Context, Result, ensure};
@@ -360,8 +361,12 @@ impl Gateway {
     }
     async fn identity(&self, headers: &axum::http::HeaderMap) -> Result<Identity> {
         ensure!(
-            headers.get_all("authorization").iter().count() == 1,
-            "ambiguous authorization"
+            headers.get_all("authorization").iter().count() <= 1,
+            refusal::Code::AuthorizationAmbiguous
+        );
+        ensure!(
+            headers.contains_key("authorization"),
+            refusal::Code::AuthorizationMissing
         );
         for name in [
             "x-forwarded-user",
@@ -371,18 +376,13 @@ impl Gateway {
             "x-team",
             "x-lakekeeper-actor",
         ] {
-            ensure!(!headers.contains_key(name), "identity override refused");
+            ensure!(!headers.contains_key(name), refusal::Code::IdentityOverride);
         }
-        let token = headers
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.strip_prefix("Bearer "))
-            .filter(|v| v.len() <= 16384)
-            .context("missing bearer")?;
-        let header = decode_header(token)?;
+        let token = refusal::bearer(headers)?;
+        let header = decode_header(token).context(refusal::Code::TokenMalformed)?;
         ensure!(
             header.alg == Algorithm::RS256,
-            "unsupported token algorithm"
+            refusal::Code::TokenAlgorithm
         );
         let mut v = Validation::new(Algorithm::RS256);
         v.leeway = 0;
@@ -390,18 +390,26 @@ impl Gateway {
         v.set_issuer(&[&self.cfg.issuer]);
         v.set_audience(&self.cfg.audiences);
         v.set_required_spec_claims(&["sub", "iss", "aud", "exp"]);
-        let kid = header.kid.as_deref().context("missing kid")?;
+        let kid = header.kid.as_deref().context(refusal::Code::KidMissing)?;
+        let cached_code = std::cell::Cell::new(refusal::Code::TokenInvalid);
         let verify = |set: &JwkSet| -> Option<bool> {
             let key = DecodingKey::from_jwk(set.find(kid)?).ok()?;
             match decode::<Claims>(token, &key, &v) {
-                Ok(c) => Some(self.cfg.clients.iter().any(|b| {
-                    b.subject == c.claims.sub
-                        && c.claims.azp.as_ref().or(c.claims.client_id.as_ref()) == Some(&b.client)
-                })),
+                Ok(c) => {
+                    cached_code.set(refusal::Code::ClientUnrecognized);
+                    Some(self.cfg.clients.iter().any(|b| {
+                        b.subject == c.claims.sub
+                            && c.claims.azp.as_ref().or(c.claims.client_id.as_ref())
+                                == Some(&b.client)
+                    }))
+                }
                 Err(e) if matches!(e.kind(), jsonwebtoken::errors::ErrorKind::InvalidSignature) => {
                     None
                 }
-                Err(_) => Some(false),
+                Err(e) => {
+                    cached_code.set(refusal::jwt_code(&e));
+                    Some(false)
+                }
             }
         };
         use crate::gateway::{Precheck, precheck, refresh_allowed, remember_jwks};
@@ -409,27 +417,39 @@ impl Gateway {
         match precheck(&self.cfg.jwks, kid, timestamp, verify) {
             Precheck::Verified => (),
             Precheck::Unknown if refresh_allowed(&self.cfg.jwks, timestamp) => (),
-            _ => anyhow::bail!("invalid or throttled token"),
+            Precheck::Invalid => anyhow::bail!(cached_code.get()),
+            Precheck::Unknown => anyhow::bail!(refusal::Code::TokenThrottled),
         }
         // Every admitted request still fetches an authoritative current key set.
-        let jwks: JwkSet = serde_json::from_value(self.get(&self.cfg.jwks, None).await?)?;
+        let jwks: JwkSet = serde_json::from_value(
+            self.get(&self.cfg.jwks, None)
+                .await
+                .map_err(refusal::jwks_error)?,
+        )
+        .context(refusal::Code::JwksMalformed)?;
         remember_jwks(&self.cfg.jwks, &jwks, Instant::now());
-        let key = DecodingKey::from_jwk(jwks.find(kid).context("unknown signing key")?)?;
-        let c = decode::<Claims>(token, &key, &v)?.claims;
+        let key = DecodingKey::from_jwk(jwks.find(kid).context(refusal::Code::KidUnknown)?)
+            .context(refusal::Code::SigningKeyInvalid)?;
+        let c = decode::<Claims>(token, &key, &v)
+            .map_err(|e| {
+                let code = refusal::jwt_code(&e);
+                anyhow::Error::new(e).context(code)
+            })?
+            .claims;
         ensure!(
             c.azp.is_none() || c.client_id.is_none() || c.azp == c.client_id,
-            "conflicting client identity"
+            refusal::Code::ClientConflicting
         );
         let client = c
             .azp
             .or(c.client_id)
-            .context("no authenticated client binding")?;
+            .context(refusal::Code::ClientMissing)?;
         let binding = self
             .cfg
             .clients
             .iter()
             .find(|b| b.subject == c.sub && b.client == client)
-            .context("unrecognized catalog client")?;
+            .context(refusal::Code::ClientUnrecognized)?;
         Ok(Identity {
             principal: format!("oidc~{}", c.sub),
             client,
@@ -508,9 +528,17 @@ impl Gateway {
         })
     }
     async fn refusal(&self, route: &str, principal: Option<&str>) -> Result<()> {
+        self.refusal_with_code(route, principal, None).await
+    }
+    async fn refusal_with_code(
+        &self,
+        route: &str,
+        principal: Option<&str>,
+        code: Option<refusal::Code>,
+    ) -> Result<()> {
         // An append-only audit row needs no policy serialization lock.
         let mut tx = self.db.append().await?;
-        Database::audit(
+        Database::audit_result(
             &mut tx,
             &Check {
                 principal: principal.unwrap_or("unauthenticated").to_owned(),
@@ -524,6 +552,8 @@ impl Gateway {
                 policies: vec![],
             },
             route,
+            code.map(|code| json!({"refusal_code":code.as_str()}))
+                .as_ref(),
         )
         .await?;
         tx.commit().await?;
@@ -566,12 +596,13 @@ impl Gateway {
         request: HttpRequest,
         slot: &std::sync::Mutex<Admission>,
     ) -> Result<Response> {
-        let _permit = self.limit.try_acquire().context("catalog saturated")?;
+        let _permit = self.limit.try_acquire().context(refusal::Code::Saturated)?;
         let method = request.method().to_string();
         let path = request.uri().path().to_string();
-        let (route, warehouse) = routes::classify(&method, &path)?;
+        let (route, warehouse) = routes::classify(&method, &path).map_err(refusal::route_error)?;
         // Qualification exposes no arbitrary query forwarding, redirect or SSRF.
-        routes::validate_query(route, request.uri().query())?;
+        routes::validate_query(route, request.uri().query())
+            .context(refusal::Code::QueryDisallowed)?;
         let id = self.identity(request.headers()).await?;
         admitted(slot).principal = Some(id.principal.clone());
         if route == Route::Register {
@@ -580,11 +611,13 @@ impl Gateway {
             admitted(slot).audited = true;
             anyhow::bail!("direct register refused");
         }
-        let request_body = to_bytes(request.into_body(), LIMIT).await?;
+        let request_body = to_bytes(request.into_body(), LIMIT)
+            .await
+            .map_err(refusal::body_error)?;
         let body = if request_body.is_empty() {
             None
         } else {
-            Some(json::parse(&request_body)?)
+            Some(json::parse(&request_body).context(refusal::Code::BodyJson)?)
         };
         if let Some(body) = &body {
             reject_relocation(body)?;
@@ -1027,7 +1060,12 @@ async fn handle(State(g): State<Arc<Gateway>>, request: HttpRequest) -> Response
     let slot = std::sync::Mutex::new(Admission::default());
     match tokio::time::timeout(Duration::from_secs(3), g.execute(request, &slot)).await {
         Ok(Ok(response)) => response,
-        _ => {
+        outcome => {
+            let code = match &outcome {
+                Ok(Err(error)) => refusal::from_error(error),
+                Err(_) => refusal::Code::RequestTimeout,
+                Ok(Ok(_)) => unreachable!(),
+            };
             let (principal, audited) = {
                 let state = admitted(&slot);
                 (state.principal.clone(), state.audited)
@@ -1039,7 +1077,11 @@ async fn handle(State(g): State<Arc<Gateway>>, request: HttpRequest) -> Response
                 Some(principal) => {
                     let audit = tokio::time::timeout(
                         Duration::from_secs(1),
-                        g.refusal("catalog_request_refused", Some(&principal)),
+                        g.refusal_with_code(
+                            "catalog_request_refused",
+                            Some(&principal),
+                            Some(code),
+                        ),
                     )
                     .await;
                     if !matches!(audit, Ok(Ok(()))) {
@@ -1050,7 +1092,7 @@ async fn handle(State(g): State<Arc<Gateway>>, request: HttpRequest) -> Response
                     Ok(()) => {
                         let _ = tokio::time::timeout(
                             Duration::from_millis(500),
-                            g.refusal("catalog_request_refused", None),
+                            g.refusal_with_code("catalog_request_refused", None, Some(code)),
                         )
                         .await;
                     }

@@ -140,11 +140,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - run: python3 scripts/tls-smoke.py
-      - name: D09 token-broker unit contracts
+      - name: Serve unit contracts (including D09 and catalog refusal codes)
         if: ${{ !cancelled() }}
         run: |
           RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
-            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::
+            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked
       - name: Slice 4c adversarial serve harness (shipped binary, TLS PostgreSQL, mock Rauthy)
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-serve.py reports/images/authz/binary
