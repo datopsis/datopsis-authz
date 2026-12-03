@@ -598,7 +598,7 @@ impl Gateway {
     ) -> Result<Response> {
         let _permit = self.limit.try_acquire().context(refusal::Code::Saturated)?;
         let method = request.method().to_string();
-        let path = request.uri().path().to_string();
+        let path = routes::canonicalize(request.uri().path()).map_err(refusal::route_error)?;
         let (route, warehouse) = routes::classify(&method, &path).map_err(refusal::route_error)?;
         // Qualification exposes no arbitrary query forwarding, redirect or SSRF.
         routes::validate_query(route, request.uri().query())

@@ -484,3 +484,28 @@ lock for its own audit, so the 1 s re-read timeout remains a bound under heavy
 load. That case now refuses with `catalog_reread_timeout`. The 1/8/32 cache-on
 and cache-off cells must be re-measured on both CPUs; no improvement is claimed
 from mocks.
+
+## Catalog path canonicalization (RFC 3986 section 2.3)
+
+Before route matching, UUID/name checks or authorization, decode percent escapes
+for ASCII unreserved bytes (`ALPHA`, `DIGIT`, `-`, `.`, `_`, `~`), once per path
+segment, accepting either hex case. All existing route, identifier, dot-segment
+and G1 containment checks then apply. Metadata lookup, authorization, credential
+acquisition and final re-read use the same canonical path; upstream forwarding
+uses that path as well. Sail's `%2D` warehouse UUID hyphens therefore become `-`.
+
+Reserved/non-unreserved escapes (including `%2F`, `%5C`, `%25`, `%3F`, `%23`,
+NUL, controls and non-UTF-8 bytes), malformed escapes and double encoding refuse
+with `path_encoding_ambiguous`. The existing opaque Iceberg `%1F` namespace
+separator remains accepted only in the namespace slot; it is never decoded.
+Segments that canonicalize to `.` or `..` refuse with `path_segment_invalid`.
+No second decoding occurs. Raw invalid characters still fail existing checks.
+Query handling is unchanged: only the exact load selectors `snapshots=all` and
+`snapshots=refs` are accepted outside config bootstrap; caller queries are never
+forwarded. G1 metadata-location containment is unchanged and does not use this
+request-path decoder.
+
+The #19 diagnostic fixture formerly used `%74` as an ambiguous-encoding
+negative. Since that is now a valid unreserved escape, its input is `%2F`;
+its exact refusal status/body/audit assertions are unchanged. Legacy adversarial
+suites remain unchanged.

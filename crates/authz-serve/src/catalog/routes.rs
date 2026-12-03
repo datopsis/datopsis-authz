@@ -37,6 +37,50 @@ pub fn validate_query(route: Route, query: Option<&str>) -> Result<()> {
     );
     Ok(())
 }
+/// Decode RFC 3986 section 2.3 unreserved bytes once, within each segment.
+/// Keep Iceberg's existing namespace separator opaque; classify validates its slot.
+/// Never feed decoded bytes back into the decoder (in particular, reject %25).
+pub fn canonicalize(path: &str) -> Result<String> {
+    ensure!(
+        path.len() <= 4096 && !path.contains(['\\', '?', '#']),
+        "invalid path"
+    );
+    let mut canonical = String::with_capacity(path.len());
+    for (segment_index, segment) in path.split('/').enumerate() {
+        if segment_index != 0 {
+            canonical.push('/');
+        }
+        let bytes = segment.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] != b'%' {
+                // Raw non-ASCII and controls still fail the existing segment check.
+                let ch = segment[i..].chars().next().unwrap();
+                canonical.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+            let hex = |b: u8| (b as char).to_digit(16).map(|v| v as u8);
+            let value = bytes
+                .get(i + 1)
+                .copied()
+                .and_then(hex)
+                .zip(bytes.get(i + 2).copied().and_then(hex))
+                .map(|(hi, lo)| hi * 16 + lo);
+            match value {
+                Some(b) if b.is_ascii_alphanumeric() || b"-._~".contains(&b) => {
+                    canonical.push(b as char);
+                }
+                Some(0x1f) if segment_index == 5 => {
+                    canonical.push_str(&segment[i..i + 3]);
+                }
+                _ => bail!("ambiguous encoding"),
+            }
+            i += 3;
+        }
+    }
+    Ok(canonical)
+}
 /// No percent encodings, dot-segments, empty or ambiguous path components.
 /// Namespace separators are Iceberg's %1F, accepted only in the namespace slot.
 pub fn classify(method: &str, path: &str) -> Result<(Route, Option<String>)> {
@@ -99,6 +143,42 @@ pub fn classify(method: &str, path: &str) -> Result<(Route, Option<String>)> {
 mod tests {
     use super::*;
     const W: &str = "00000000-0000-0000-0000-000000000001";
+    #[test]
+    fn unreserved_path_normalization_is_single_pass_and_segment_local() {
+        let sail =
+            "/catalog/v1/073a69b0%2Def08%2D11f1%2D94fd%2Dc73bd8f0ee13/namespaces/d1/tables/a";
+        let canonical = canonicalize(sail).unwrap();
+        assert_eq!(canonical, sail.replace("%2D", "-"));
+        assert_eq!(classify("GET", &canonical).unwrap().0, Route::Load);
+        assert_eq!(
+            canonicalize("/%41%5a%30%39%2d%2E%5f%7E").unwrap(),
+            "/AZ09-._~"
+        );
+        let names = format!("/catalog/v1/{W}/namespaces/a%2db/tables/c%2Dd");
+        let canonical = canonicalize(&names).unwrap();
+        assert_eq!(
+            canonical,
+            format!("/catalog/v1/{W}/namespaces/a-b/tables/c-d")
+        );
+        assert_eq!(classify("GET", &canonical).unwrap().0, Route::Load);
+        assert_eq!(canonicalize(&canonical).unwrap(), canonical);
+        for escape in [
+            "%2F", "%2f", "%5C", "%5c", "%25", "%3F", "%23", "%00", "%01", "%7F", "%80", "%FF",
+            "%C3%A9", "%252D", "%", "%2", "%GG",
+        ] {
+            let error =
+                canonicalize(&format!("/catalog/v1/{W}/namespaces/n/tables/{escape}")).unwrap_err();
+            assert_eq!(error.to_string(), "ambiguous encoding", "{escape}");
+        }
+        for dot in ["%2E", "%2E%2E", ".%2E", "%2e%2E"] {
+            let canonical =
+                canonicalize(&format!("/catalog/v1/{W}/namespaces/{dot}/tables/t")).unwrap();
+            assert_eq!(
+                classify("GET", &canonical).unwrap_err().to_string(),
+                "invalid path segment"
+            );
+        }
+    }
     #[test]
     fn d04_only_exact_load_snapshot_selectors_are_admitted() {
         for query in [None, Some("snapshots=all"), Some("snapshots=refs")] {

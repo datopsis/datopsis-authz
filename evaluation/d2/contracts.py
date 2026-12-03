@@ -63,20 +63,22 @@ def run(root, command, sql, post, env, binary, idp, record):
             assert '?' not in self.path,'caller catalog query reached upstream'
             if state['delay'] is not None and self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['delay'][0].set();state['delay'][1].wait(timeout=2)
-            body={'metadata-location':ROOT+'/metadata/v1.json','metadata':{'table-uuid':T,'location':ROOT,'properties':{}}}
+            table_uuid=sail_table if self.path.startswith('/catalog/v1/'+sail_warehouse+'/') else T
+            table_root='s3://lake/phase-d/'+table_uuid
+            body={'metadata-location':table_root+'/metadata/v1.json','metadata':{'table-uuid':table_uuid,'location':table_root,'properties':{}}}
             if self.path.endswith('/credentials') or self.headers.get('X-Iceberg-Access-Delegation')=='vended-credentials':
                 state['credential_requests']+=1
                 issued=int(time.time());expiry=issued+(3600 if state['long_lifetime'] else 900)
                 actions=['s3:GetObject','s3:GetObjectVersion']
                 policy={'Version':'2012-10-17','Statement':[
-                    {'Sid':'TableAccess','Effect':'Allow','Action':actions,'Resource':['arn:aws:s3:::lake/phase-d/'+T+'/*']},
-                    {'Sid':'ListBucketForFolder','Effect':'Allow','Action':['s3:ListBucket'],'Resource':['arn:aws:s3:::lake'],'Condition':{'StringLike':{'s3:prefix':'phase-d/'+T+'/*'}}},
+                    {'Sid':'TableAccess','Effect':'Allow','Action':actions,'Resource':['arn:aws:s3:::lake/phase-d/'+table_uuid+'/*']},
+                    {'Sid':'ListBucketForFolder','Effect':'Allow','Action':['s3:ListBucket'],'Resource':['arn:aws:s3:::lake'],'Condition':{'StringLike':{'s3:prefix':'phase-d/'+table_uuid+'/*'}}},
                     {'Sid':'GetBucketLocation','Effect':'Allow','Action':['s3:GetBucketLocation'],'Resource':['arn:aws:s3:::lake']}]}
                 if state['wrong_policy']: policy['Statement'][0]['Resource']='*'
                 payload={'iat':issued,'exp':expiry,'spol':json.dumps(policy)}
                 token=b'e30.'+encode(json.dumps(payload).encode())+b'.fixture-signature'
                 config={'s3.access-key-id':'TEMPORARY-CONTRACT','s3.secret-access-key':'SECRET-CONTRACT','s3.session-token':token.decode(),'s3.session-token-expires-at-ms':str(expiry*1000),'expiration-time':str(expiry*1000),'s3.endpoint':'https://storage.test','s3.region':'local','s3.path-style-access':'true'}
-                body.update({'config':dict(config,region='local'),'storage-credentials':[{'prefix':ROOT,'config':config}]})
+                body.update({'config':dict(config,region='local'),'storage-credentials':[{'prefix':table_root,'config':config}]})
                 if self.path.endswith('/credentials'): body.pop('metadata');body.pop('metadata-location');body.pop('config')
             return self.reply(body)
         def do_POST(self):
@@ -88,6 +90,9 @@ def run(root, command, sql, post, env, binary, idp, record):
     origin=f'https://localhost:{server.server_port}'
     service_origin='https://localhost:'+env['AUTHZ_LISTEN'].rsplit(':',1)[1]
     config={'public_base':'https://localhost', 'upstream':origin,'authz':service_origin,'jwks':origin+'/jwks','issuer':origin,'audiences':['catalog'],'storage_endpoint':'https://storage.test','storage_region':'local','storage_path_style_access':True,'warehouses':{W:{'project':W,'name':'contract-owned','uuid':W,'root':'s3://lake/phase-d'}},'clients':[{'subject':'alice','client':'pyiceberg','team':'readers','group':'readers'}]}
+    sail_table='00000000-0000-0000-0000-000000000004'
+    sail_warehouse='073a69b0-ef08-11f1-94fd-c73bd8f0ee13'
+    config['warehouses'][sail_warehouse]={'project':W,'name':'sail-contract','uuid':sail_warehouse,'root':'s3://lake/phase-d'}
     (root/'catalog-config.json').write_text(json.dumps(config))
     import socket
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));gateway_port=sock.getsockname()[1]
@@ -140,6 +145,54 @@ def run(root, command, sql, post, env, binary, idp, record):
             count=int(sql("SELECT count(*) FROM authz_credential_issuance WHERE table_uuid='"+T+"'"));assert count>0
             return {'durable_issuances':count,'credential_values_reported':False}
         record('D04_valid_direct_credential_has_durable_audit',valid)
+        def canonical_paths():
+            seen=[]
+            canonical=f'/catalog/v1/{W}/namespaces/n-s/tables/t-a'
+            sail='/catalog/v1/073a69b0%2Def08%2D11f1%2D94fd%2Dc73bd8f0ee13/namespaces/d1/tables/a'
+            sail_canonical=sail.replace('%2D','-')
+            other='00000000-0000-0000-0000-000000000003'
+            denied=f'/catalog/v1/{W}/namespaces/ns/tables/other'
+            def observe(handler):
+                seen.append(handler.path)
+                if handler.path == denied:
+                    return ({'metadata-location':f's3://lake/phase-d/{other}/metadata/v1.json',
+                             'metadata':{'table-uuid':other,'location':f's3://lake/phase-d/{other}','properties':{}}},200)
+                return None
+            state['hook']=observe
+            try:
+                # Independent valid control for Sail's exact warehouse UUID.
+                mutate({'op':'put','resource':{'kind':'Table','id':sail_table},'parent':None,'owner':None})
+                mutate({'op':'grant','grant':{**grant,'resource':{'kind':'Table','id':sail_table}},'remove':False})
+                mutate({'op':'bind_catalog','table':sail_table,'warehouse':sail_warehouse,'root':'s3://lake/phase-d/'+sail_table})
+                expect_credential(sail)
+                assert seen and all(p==sail_canonical for p in seen),seen
+                for path in (canonical,canonical.replace('-', '%2d'),canonical.replace('-', '%2D'),
+                             canonical.replace('/n-s/', '/%6E%2Ds/').replace('/t-a','/%74%2da')):
+                    seen.clear();expect_credential(path)
+                    assert seen and all(p==canonical for p in seen),seen
+                # The canonical name resolves to a different UUID with no grant/binding.
+                # It must never reuse the allowed table's authorization or credentials.
+                seen.clear();before=state['credential_requests']
+                status,payload=request(path=denied.replace('/other','/%6Fther'))
+                assert status==200 and not has_credential(payload)
+                assert seen==[denied] and state['credential_requests']==before
+                for segment,code in [
+                    *[(v,'path_encoding_ambiguous') for v in
+                      ('%2F','%2f','%5C','%5c','%25','%3F','%23','%00','%01','%7F','%FF','%C3%28','%252D','%','%2','%GG')],
+                    *[(v,'path_segment_invalid') for v in ('%2E','%2E%2E','.%2E','%2e%2E')],
+                ]:
+                    seen.clear()
+                    before=int(sql("SELECT coalesce(max(id),0) FROM authz_audit"))
+                    status,payload=request(path=PATH.rsplit('/',1)[0]+'/'+segment)
+                    assert (status,payload)==(403,b'catalog request refused'),segment
+                    actual=sql("SELECT result->>'refusal_code' FROM authz_audit WHERE id>"+str(before)+" ORDER BY id DESC LIMIT 1")
+                    assert actual.strip()==code,(segment,actual)
+                    assert not seen,segment
+                return {'sail_exact_shape':'authorized canonical forwarding',
+                        'mixed_hex_and_names':'canonical authorized forwarding',
+                        'other_table':'no credentials', 'refusals':'exact codes, zero upstream calls'}
+            finally:state.pop('hook',None)
+        record('D04_unreserved_paths_canonical_forwarding_and_authorization',canonical_paths)
         def snapshot_queries():
             for query in ('snapshots=all','snapshots=refs'):
                 status,payload=request(path=PATH+'?'+query)

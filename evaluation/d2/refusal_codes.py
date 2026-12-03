@@ -22,7 +22,7 @@ def run(c):
             ('noncatalog_api', dict(path='/other/v1/config')),
             ('warehouse_uuid_required', dict(path='/catalog/v1/wrong/namespaces')),
             ('path_segment_invalid', dict(path='/catalog/v1//namespaces')),
-            ('path_encoding_ambiguous', dict(path=c.PATH+'%74')),
+            ('path_encoding_ambiguous', dict(path=c.PATH+'%2F')),
         ]
         evidence = {}
         for code, args in cases:
