@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="430" viewBox="0 0 1080 430" role="img" aria-labelledby="title desc">
+<title id="title">D2 catalog credential gateway qualification topology</title>
+<desc id="desc">All clients pass through the catalog gateway. Lakekeeper is private on loopback behind the gateway. Policy, live identity, clock evidence and durable audit gate credential delivery. Storage receives scoped temporary credentials. Production requires gateway high availability. A separate operator checks profile settings with its own credential; the gateway has no management credential. Future B and token broker are separate.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0 0 L7 3 L0 6" fill="#48566a"/></marker></defs>
+<rect width="1080" height="430" fill="#f6f8fb"/>
+<g font-family="sans-serif" font-size="15" fill="#172a42">
+<text x="28" y="30" font-size="21" font-weight="bold">Phase D2: credential delivery requires current policy and durable audit</text>
+<g fill="#e1ecfb" stroke="#4b6c98"><rect x="25" y="85" width="200" height="115" rx="8"/><rect x="295" y="80" width="245" height="125" rx="8"/><rect x="620" y="80" width="205" height="125" rx="8"/><rect x="880" y="85" width="175" height="115" rx="8"/></g>
+<text x="42" y="110">PyIceberg / Sail teams</text><text x="42" y="137">Trino connector</text><text x="42" y="166">Verified OIDC identities</text><text x="310" y="106" font-weight="bold">authz catalog-gateway</text><text x="310" y="133">Classify / scope / 900 s</text><text x="310" y="160">Recheck and audit commit</text><text x="310" y="186">No credential on failure</text><text x="636" y="107" font-weight="bold">Private Lakekeeper</text><text x="636" y="135">Unpatched pinned API</text><text x="636" y="161">Shared STS sessions</text><text x="636" y="187">No published listener</text><text x="896" y="111" font-weight="bold">SeaweedFS 4.55</text><text x="896" y="139">Table-scoped STS</text><text x="896" y="168">900 s lifetime</text>
+<g stroke="#48566a" stroke-width="2" fill="none" marker-end="url(#arrow)"><path d="M225 140H295"/><path d="M540 140H620"/><path d="M825 140H880"/><path d="M415 205V260"/><path d="M125 200V365H965V200"/></g>
+<text x="240" y="127" font-size="12">TLS</text><text x="555" y="127" font-size="12">mTLS</text><text x="833" y="127" font-size="12">TLS</text>
+<rect x="270" y="260" width="560" height="75" rx="8" fill="#e7f2e9" stroke="#578363"/>
+<text x="288" y="285">Current Cedar grants + live groups + signed clock observations</text><text x="288" y="312">PostgreSQL policy revision, rule lifecycle and append-only issuance ledger</text>
+<text x="150" y="356" font-size="13">Direct object access uses temporary table/operation scope; protected tables deny direct clients</text>
+<path d="M950 240V220H745V205" stroke="#8a6b2f" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<rect x="850" y="240" width="205" height="95" rx="8" fill="#fff4dc" stroke="#8a6b2f"/>
+<text x="862" y="261" font-size="13" font-weight="bold">Operator check-profile</text><text x="862" y="283" font-size="12">Own token; outside gateway</text><text x="862" y="304" font-size="12">Deploy + schedule / alerts</text><text x="862" y="325" font-size="12">Requested 900 / live profile</text>
+<text x="28" y="400" font-size="13">Gateway outage = catalog outage; HA required for production. Isolated enforcing Trino needs D3 proof. B and token broker remain future work.</text>
+</g></svg>
