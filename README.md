@@ -19,7 +19,7 @@ One Rust workspace produces the platform program (`authz-serve`, installed as
 `serve` evaluates Cedar against a PostgreSQL relationship/grant store.
 `migrate` applies the repeatable schema. `policy` validates the Cedar schema.
 `sail-gateway` admits users to isolated team engines; its private `sail-socket` helper
-bridges each engine’s loopback listener to the gateway. `token-broker` fails closed until implemented.
+bridges each engine’s loopback listener to the gateway. [`token-broker`](docs/TOKEN-BROKER.md) obtains only per-team OIDC tokens and atomically replaces protected token files; integration wiring is separate.
 Trino enforcement uses the same serve role through its OPA-compatible API; see
 [Trino setup and semantics](docs/TRINO.md). See [Sail configuration and team isolation limits](docs/SAIL.md). Policy bundles/analysis
 belong to later slices. Slice 4a adds [hardened authz and lakekeeper-authz images](docs/IMAGES.md), pending security admission. The existing C5 engine/client catalog checks remain.

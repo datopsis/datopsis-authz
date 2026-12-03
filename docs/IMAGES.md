@@ -6,12 +6,12 @@ Lakekeeper Azure/quick-xml advisories remain honestly red; there are no ignores.
 
 | Image | Binary | Commands |
 | --- | --- | --- |
-| authz | datopsis-authz | serve, sail-gateway, policy; migrate (owner login, separate step) and private sail-socket helper |
+| authz | datopsis-authz | serve, catalog-gateway, sail-gateway, token-broker, policy; migrate (owner login, separate step) and private sail-socket helper |
 | lakekeeper-authz | lakekeeper-datopsis | serve, migrate, version |
 
-Each deployment selects a command; both default to serve. `token-broker` is
-recognized but fails closed because that role is not implemented. It does not
-mint tokens or start a listener. Policy validation starts no listener.
+Each deployment selects a command; both default to serve. `token-broker`
+[obtains team OIDC tokens](TOKEN-BROKER.md) from Rauthy and atomically replaces
+private files. Missing/unsafe configuration fails closed; it starts no listener. Policy validation starts no listener.
 
 ## Build and provenance
 

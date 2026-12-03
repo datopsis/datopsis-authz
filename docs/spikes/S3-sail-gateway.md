@@ -63,3 +63,14 @@ remain unchanged. The sole committed lock change is authz-serve's dependency
 edge: sqlx → sqlx-core + sqlx-postgres. No package identity/checksum/source/version
 changes. Catalog keeps the facade and its original production recipe/findings.
 Fresh native inventory/gate/regression proof remains pending CI.
+
+## D09 token broker follow-up
+
+Coordinator approved the independent [token broker](../TOKEN-BROKER.md): one
+Rauthy client-credentials identity and dedicated live renewal principal per team.
+The role publishes only OIDC tokens through private atomic tmpfs replacement,
+with durable audit before delivery. No STS/storage/vendor credential is held.
+Shared decision-credential scope is tracked in authz issue #18. This does not
+qualify Sail 0.7.3 file rereading or vending; integration wiring and the
+lakehouse-integration diagram update remain separate follow-ups. See
+[D09 evidence](../evals/phase-d-d09.md) for precise qualification limits.

@@ -39,6 +39,7 @@ def bounds(text):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--audience', choices=('catalog-gateway', 'token-broker'), default='catalog-gateway')
     parser.add_argument('--hosts', required=True, help='JSON: gateway/lakekeeper/sts/storage -> SSH host alias')
     parser.add_argument('--known-hosts', required=True)
     parser.add_argument('--ssh-key', required=True)
@@ -46,8 +47,9 @@ def main():
     parser.add_argument('--output', required=True)
     args = parser.parse_args()
     hosts = json.loads(Path(args.hosts).read_text())
-    if set(hosts) != {'gateway','lakekeeper','sts','storage'}:
-        raise ValueError('four explicit clock host bindings required')
+    required = {'broker','rauthy','catalog'} if args.audience == 'token-broker' else {'gateway','lakekeeper','sts','storage'}
+    if set(hosts) != required:
+        raise ValueError('explicit clock host bindings required')
     def observe(item):
         name, host = item
         # Host aliases come from the owner-controlled config, never a client.
@@ -67,7 +69,7 @@ def main():
     now = int(time.time())
     if any(now - n['measured_at'] > 2 for n in nodes.values()):
         raise ValueError('observations expired during collection')
-    payload = {'iss':'datopsis-clock-collector','aud':'catalog-gateway','iat':now,'exp':now+3,'jti':str(uuid.uuid4()),'nodes':nodes}
+    payload = {'iss':'datopsis-clock-collector','aud':args.audience,'iat':now,'exp':now+3,'jti':str(uuid.uuid4()),'nodes':nodes}
     encode = lambda value: base64.urlsafe_b64encode(value).rstrip(b'=')
     signing_input = encode(b'{"alg":"RS256","typ":"JWT"}') + b'.' + encode(json.dumps(payload,separators=(',',':')).encode())
     signature = subprocess.check_output(['openssl','dgst','-sha256','-sign',args.signing_key],input=signing_input)

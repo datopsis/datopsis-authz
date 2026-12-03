@@ -29,7 +29,7 @@ ARCH = {'aarch64':'arm64','x86_64':'amd64'}[platform.machine()]
 assert ARCH == os.environ['INTEGRATION_ARCH']
 CASES = ('valid','missing','expired','wrong_audience','wrong_key','alg_none','team_a','team_b',
          'revoked','authz_outage','rauthy_outage','live_lookup_outage','tls_plaintext','backend_isolation',
-         'paced_stream','audit')
+         'paced_stream','audit','D09_machine_client_claim')
 RESULTS = dict(architecture=ARCH,machine=platform.machine(),run=os.environ.get('RUN_URL'),
     source=os.environ.get('GITHUB_SHA'),sail=SAIL_PIN,inputs=INPUTS,
     cases={c:dict(status='BLOCKED',reason='Runtime prerequisites have not completed') for c in CASES})
@@ -155,6 +155,31 @@ def evaluate():
               'b':secret(provider.human(email='bob@idp.test',password=provider.bob_password)['access_token'])}
     team_tokens = {name:provider.token('sail-team-'+name) for name in ('a','b')}
     assert len({decode(t)[1]['sub'] for t in [*tokens.values(),*team_tokens.values()]})==4
+    # Genuine Rauthy machine grant, not a mock/subject-derived client binding.
+    # Signature/issuer/audience validity is controlled by the verified catalog
+    # config request below. Only sanitized binding metadata enters evidence.
+    def machine_claim_control():
+        evidence = {}
+        for name, token in team_tokens.items():
+            claims = decode(token)[1]
+            client = 'sail-team-'+name
+            bindings = {k: claims[k] for k in ('azp','client_id') if k in claims}
+            if not bindings:
+                RESULTS['cases']['D09_machine_client_claim'] = dict(status='BLOCKED',
+                    reason='Rauthy machine token has no authenticated-client claim; subject inference forbidden')
+                save('results.json',RESULTS)
+                return
+            assert all(value == client for value in bindings.values()), 'Rauthy machine client claim mismatch'
+            assert claims['sub'] == client and 0 < claims['exp']-claims['iat'] <= 900
+            response = catalog.http.request('GET',catalog.base+'/catalog/v1/config',
+                params={'warehouse':catalog.warehouse},headers={'Authorization':'Bearer '+token})
+            assert response.status_code == 200, 'real Rauthy token failed verified catalog control'
+            evidence[name] = dict(claims=bindings,subject=claims['sub'],ttl_s=claims['exp']-claims['iat'],
+                                  verified_catalog_status=response.status_code)
+        RESULTS['cases']['D09_machine_client_claim'] = dict(status='PASS',evidence=evidence)
+        save('results.json',RESULTS)
+    machine_claim_control()
+
     import pyarrow as pa
     admin = catalog.pyiceberg(operator)
     for name in ('a','b'):

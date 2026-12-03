@@ -530,6 +530,11 @@ def main():
             contracts = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(contracts)
             record('D2_catalog_contract_fixture', lambda: contracts.run(root, command, sql, post, env, BINARY, idp, record))
+            spec = importlib.util.spec_from_file_location('broker_contracts', 'evaluation/d09/contracts.py')
+            contracts = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(contracts)
+            record('D09_broker_contract_fixture', lambda: contracts.run(root, command, sql, post, env, BINARY, idp, record))
+
 
         finally:
             if service and service.poll() is None:

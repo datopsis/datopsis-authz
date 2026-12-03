@@ -1,3 +1,4 @@
+mod broker;
 mod catalog;
 mod database;
 mod gateway;
@@ -427,10 +428,10 @@ async fn main() -> anyhow::Result<()> {
         "catalog-gateway" => return catalog::run().await,
         "sail-gateway" => return gateway::run().await,
         "sail-socket" => return gateway::socket().await,
-        "token-broker" => anyhow::bail!("token-broker is not implemented; refusing startup"),
+        "token-broker" => return broker::run().await,
         "serve" => (),
         _ => anyhow::bail!(
-            "supported roles: serve, migrate, policy, catalog-gateway, sail-gateway, sail-socket; token-broker is unsupported"
+            "supported roles: serve, migrate, policy, catalog-gateway, sail-gateway, sail-socket, token-broker"
         ),
     }
     let admin = std::fs::read_to_string(std::env::var("AUTHZ_KEY_FILE")?)?

@@ -63,8 +63,8 @@ client audiences at the gateway: `SAIL_AUDIENCE` remains the end-user client
 allowlist. Mount catalog-token files
 read-only, UID 10001 mode 0400, with private parent directories. Refresh each
 team's machine token using a trusted supervisor and atomic replacement inside its
-own mounted directory. Automatic issuance/lifecycle is the later token-broker
-slice; this gateway does not hold or mint catalog tokens.
+own mounted directory. Automatic issuance/lifecycle is the independent [D09 token-broker](TOKEN-BROKER.md)
+slice (integration wiring and engine file rereading require separate qualification); this gateway does not hold or mint catalog tokens.
 
 Run `datopsis-authz sail-socket` beside each Sail in its network namespace:
 

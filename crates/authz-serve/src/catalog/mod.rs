@@ -1,6 +1,6 @@
 //! Catalog credential choke point. A denial never contains upstream bytes.
 mod clock;
-mod json;
+pub(crate) mod json;
 mod provider;
 mod routes;
 use crate::database::Database;

@@ -225,6 +225,11 @@ jobs:
           mkdir -p reports/s4c
           RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-core -p authz-serve --locked --no-fail-fast -- --ignored adversarial 2>&1 | tee reports/s4c/unit-tests.log
+      - name: D09 token-broker unit contracts
+        if: ${{ !cancelled() }}
+        run: |
+          RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::tests
       - name: Slice 4c adversarial image filesystem and configuration checks
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-images.py
@@ -253,6 +258,7 @@ jobs:
             reports/s2/
             reports/s3/
             reports/s4c/
+            reports/d09/
             reports/images/
             !reports/images/**/binary
           if-no-files-found: error

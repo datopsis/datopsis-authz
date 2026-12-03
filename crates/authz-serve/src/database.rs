@@ -15,6 +15,33 @@ impl Database {
         db.verify_runtime_privileges().await?;
         Ok(db)
     }
+    /// Broker-only login: audit SELECT/INSERT, no graph or issuance access.
+    /// Keep the existing serve/gateway runtime checks unchanged.
+    pub async fn from_audit_env() -> anyhow::Result<Self> {
+        let db = Self::connect().await?;
+        let problems = privilege_problems(&db.0, None).await?;
+        anyhow::ensure!(
+            problems.iter().all(|p| matches!(
+                p.as_str(),
+                "missing state SELECT"
+                    | "missing state UPDATE"
+                    | "missing issuance SELECT"
+                    | "missing issuance INSERT"
+            )),
+            "unsafe broker audit login"
+        );
+        let (unsafe_privileges,): (bool,) = query_as(
+            "SELECT has_table_privilege(current_user, 'authz_state', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             OR has_any_column_privilege(current_user, 'authz_state', 'SELECT,INSERT,UPDATE,REFERENCES')
+             OR has_table_privilege(current_user, 'authz_credential_issuance', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+             OR has_any_column_privilege(current_user, 'authz_credential_issuance', 'SELECT,INSERT,UPDATE,REFERENCES')
+             OR has_any_column_privilege(current_user, 'authz_audit', 'UPDATE,REFERENCES')
+             OR EXISTS (SELECT 1 FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER') AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb))
+             OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('authz_state','authz_audit','authz_credential_issuance') AND pg_has_role(current_user, tableowner, 'MEMBER'))"
+        ).fetch_one(&db.0).await?;
+        anyhow::ensure!(!unsafe_privileges, "broker login must be audit only");
+        Ok(db)
+    }
     /// Separate administrative step, run with the schema-owner login. Applies the
     /// migrations, then grants the runtime role exactly what it needs and fails
     /// closed unless the resulting privileges are least-privilege.

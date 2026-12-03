@@ -6,7 +6,9 @@ repeatable database migration, schema validation and [Trino OPA enforcement](TRI
 [Sail admission](SAIL.md) uses the same live membership path and one isolated
 engine/catalog identity per team. The gateway commits all admission audits to the
 same PostgreSQL database, including invalid JWT refusals and service outages.
-Epochs and token broker are deferred. [Slice-4a images](IMAGES.md) build the
+Epochs remain deferred. The independently accepted [D09 token broker](TOKEN-BROKER.md)
+uses one machine client and live renewal principal per team, publishing only OIDC
+tokens into private tmpfs; integration wiring remains a separate follow-up. [Slice-4a images](IMAGES.md) build the
 platform and catalog separately with locked UBI inputs and embedded shipped-crate
 inventories. Public catalog TLS is now terminated in the composition binary;
 the unchanged upstream API and metrics stay loopback-only.

@@ -1,11 +1,11 @@
 # Token broker: Phase D sub-slice D09 design
 
-Status: **proposed; awaiting coordinator review; no implementation authorized**.
+Status: **design approved by coordinator; implementation awaiting native D09 evidence**.
 Owner decision 7 (2026-11-29) makes this an independently accepted sub-slice.
 Base: [authz #16](https://github.com/datopsis/datopsis-authz/pull/16),
 `e36fc655c221045e1f4a5bda21f3dea7fb692953`; PR target is main, stacked on #16.
-The existing `datopsis-authz token-broker` role currently refuses startup. This
-change adds only this design. Coordinator OK is required before code or CI changes.
+The existing `datopsis-authz token-broker` role currently refuses startup. Coordinator approval in this thread accepted the grant, renewal-principal policy,
+residual bearer exposure and separate file-consumer qualification boundary.
 No new dependency, dependency edge, migration or upstream modification is proposed.
 
 Inputs:
@@ -50,7 +50,7 @@ unknown client binding stays BLOCKED, never inferred from subject alone.
 
 ### Renewal membership and revocation
 
-**Proposed policy for coordinator approval:** provision a dedicated, enabled
+**Coordinator-approved policy:** provision a dedicated, enabled
 Rauthy user record as each team's *renewal principal*, belonging to exactly that
 team among the configured Sail team groups. It is an authorization switch for
 the machine client, not the subject of its access token and not a human user's
@@ -158,7 +158,9 @@ or management key, OIDC signing key, Rauthy admin credential, serve admin key,
 operator profile-check identity or another team's secret. The decision-only key
 is not accepted on mutation/admin APIs. Its existing scope is shared with
 trusted gateways; compromise exposes that scope, so a broker-scoped decision
-credential would be separate hardening, not silently assumed here.
+credential is tracked in [issue #18](https://github.com/datopsis/datopsis-authz/issues/18)
+(only `/sail/groups` for its own renewal principal). It is future hardening,
+not an assumed current restriction.
 
 Use the existing append-only `authz_audit` table/runtime privilege checks; runtime
 runs no DDL. Record fixed events for startup validation, acquisition/refusal,
@@ -237,6 +239,75 @@ After this design and implementation are independently accepted:
   Update this repo's architecture/spike records with implementation, not with
   an unimplemented deployment claim.
 
-Review must explicitly accept the machine-client grant, dedicated renewal
-principal policy, residual bearer-token exposure and file-consumer qualification
-boundary. Stop after pushing this design for that review.
+## Implementation and configuration
+
+The existing binary now dispatches `token-broker`; it starts no listener. Set
+`TOKEN_BROKER_CONFIG_FILE` to an administrator-owned JSON file with exactly:
+
+```json
+{
+  "issuer": "https://idp.example/auth/v1",
+  "token_endpoint": "https://idp.example/auth/v1/oidc/token",
+  "jwks_endpoint": "https://idp.example/auth/v1/oidc/certs",
+  "audience": "sail-team-a",
+  "client_id": "sail-team-a",
+  "subject": "sail-team-a",
+  "team": "a",
+  "team_group": "team-a",
+  "team_groups": ["team-a", "team-b"],
+  "renewal_principal": "oidc~renew-a",
+  "scope": "openid",
+  "output_directory": "/run/team-token",
+  "client_secret_file": "/run/broker-secrets/client",
+  "decision_secret_file": "/run/broker-secrets/decision",
+  "serve_endpoint": "https://serve.example",
+  "ca_file": "/etc/datopsis/ca.pem",
+  "clock_file": "/run/clock/evidence.jwt",
+  "clock_public_key_file": "/etc/datopsis/clock-public.pem"
+}
+```
+
+`team_groups` must enumerate all deployed Sail team groups so ambiguous membership
+refuses. Rauthy URLs must share the configured issuer's HTTPS origin. Output is
+always `catalog.jwt`. Run as the engine UID (10001 in the hardened image), with
+output/secret directories mode 0700 and secret files mode 0400, single hard link,
+owned by that UID. Secret parent paths and output paths cannot contain symlinks.
+The Linux implementation anchors operations to an open directory descriptor,
+verifies tmpfs through the kernel mount inventory, and uses an exclusive advisory
+writer lock. The private directory is the write-authority boundary; there is no
+claim of containment against another malicious process with the broker's UID
+and writable mount. Process dumpability is disabled. Shutdown/fatal errors remove
+the owned output where possible; receivers must enforce expiry after crashes.
+
+Set `AUTHZ_DATABASE_URL_FILE` and `AUTHZ_DATABASE_CA_FILE` for a separately provisioned audit-only
+login on the existing schema (schema USAGE and audit SELECT/INSERT only). The URL file has the same private secret-file requirements. Serve/gateway runtime
+privilege validation remains unchanged; the broker additionally refuses any graph
+or issuance access, inherited/column write privileges, ownership or privileged
+role membership. Provision the broker login through the operator, never runtime
+DDL. No migration or dependency edge is added.
+A publication error stops the process, including completion-audit failure; this
+is stricter than continuing after ambiguous delivery. Token acquisition errors
+keep the existing token only to its original expiry. Transient errors use bounded
+backoff; nontransient failures retry no more often than every 30 s. The
+expiry/removal loop wakes every 100 ms while idle; network attempts are bounded
+at 5 s. A receiver must refuse at `exp` even if cleanup is delayed by an attempt.
+
+Extend the existing trusted collector with `--audience token-broker` and a hosts
+JSON containing exactly `broker`, `rauthy`, `catalog`. Its signed evidence has
+issuer `datopsis-clock-collector`, audience `token-broker`, lifetime <=3 s and
+measurements at most 2 s old, each conservatively within 2.5 s of the common UTC
+reference. `catalog` is the verifying catalog/gateway host. Deploy additional
+receiver clock monitoring if other hosts verify the bearer token. No mocked
+observation is production clock evidence.
+
+The native Rauthy control must observe `azp` or `client_id` in a genuine team
+machine token, validate that every present client claim matches, and pass the
+verified catalog control. Missing client binding is **BLOCKED**, never a subject
+fallback. The broker independently verifies those claims against fresh JWKS.
+The native mock harness separately exercises failure cases without live deletes.
+No Cargo manifest or lock packages/edges change; lock diff is empty.
+
+![Broker boundary](diagrams/token-broker.svg)
+
+[Qualification record](evals/phase-d-d09.md) distinguishes native mocks, genuine
+Rauthy controls, and integration/production behavior that remains unverified.
