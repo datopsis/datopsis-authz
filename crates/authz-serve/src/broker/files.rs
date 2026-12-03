@@ -10,14 +10,24 @@ use std::{
     },
     path::{Component, Path, PathBuf},
 };
-const NOFOLLOW: i32 = 0x20000;
-const DIRECTORY: i32 = 0x10000;
-const NONBLOCK: i32 = 0x800;
-const TMPFILE: i32 = 0x410000;
+// Linux AArch64 overrides the generic glibc fcntl values. Keep both ABIs
+// explicit; substituting the x86 flags on arm64 can follow a symlink.
+#[cfg(target_arch = "x86_64")]
+const NOFOLLOW: i32 = 0o400000;
+#[cfg(target_arch = "aarch64")]
+const NOFOLLOW: i32 = 0o100000;
+#[cfg(target_arch = "x86_64")]
+const DIRECTORY: i32 = 0o200000;
+#[cfg(target_arch = "aarch64")]
+const DIRECTORY: i32 = 0o40000;
+const NONBLOCK: i32 = 0o4000;
+const TMPFILE: i32 = 0o20000000 | DIRECTORY;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+compile_error!("token broker requires a reviewed Linux x86_64 or aarch64 ABI");
 unsafe extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
     fn prctl(option: i32, ...) -> i32;
-    fn getuid() -> u32;
+    fn geteuid() -> u32;
     fn linkat(
         oldfd: i32,
         old: *const std::ffi::c_char,
@@ -35,7 +45,7 @@ pub fn harden() -> Result<()> {
     Ok(())
 }
 fn uid() -> u32 {
-    unsafe { getuid() }
+    unsafe { geteuid() }
 }
 fn owned(meta: &std::fs::Metadata, mode: u32) -> Result<()> {
     ensure!(

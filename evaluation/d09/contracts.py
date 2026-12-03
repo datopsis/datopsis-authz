@@ -49,6 +49,9 @@ def run(root, command, sql, post, env, binary, idp, record):
             try: self.wfile.write(data)
             except (BrokenPipeError, ssl.SSLError): pass
         def do_GET(self):
+            if self.path == '/redirected':
+                state['redirect_followed'] = True
+                return self.reply({})
             if self.path == '/jwks': return self.reply(jwks, state['jwks_status'])
             return self.reply({}, 404)
         def do_POST(self):
@@ -59,6 +62,8 @@ def run(root, command, sql, post, env, binary, idp, record):
                 return self.reply({'error_description': client_secret}, 401)
             entered.set()
             time.sleep(state['delay'])
+            if state.get('redirect'):
+                self.send_response(302); self.send_header('Location', origin+'/redirected'); self.send_header('Content-Length', '0'); self.end_headers(); return
             if state['status'] != 200: return self.reply({'error_description': client_secret}, state['status'])
             now = int(time.time())
             claims = {'iss': origin, 'sub': 'sail-team-a', 'aud': 'sail-team-a', 'client_id': 'sail-team-a',
@@ -66,7 +71,10 @@ def run(root, command, sql, post, env, binary, idp, record):
             for k in state.get('missing', []): claims.pop(k, None)
             token = jwt(claims)
             state['issued'].append(claims); state['tokens'].append(token)
-            return self.reply({'access_token': token, 'token_type': 'Bearer', 'expires_in': claims['exp']-now})
+            if state.get('tampered'):
+                parts = token.split('.'); parts[2] = ('A' if parts[2][0] != 'A' else 'B')+parts[2][1:]; token = '.'.join(parts)
+            return self.reply({'access_token': token, 'token_type': 'Bearer', 'expires_in': claims['exp']-now,
+                               **state.get('response_override', {})})
     server = ThreadingHTTPServer(('127.0.0.1', 0), Idp)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(root/'cert.pem', root/'key.pem')
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
@@ -230,6 +238,38 @@ def run(root, command, sql, post, env, binary, idp, record):
                 for override in [{'exp': int(time.time())-1}, {'exp': int(time.time())+1800}]:
                     state['override'] = override; negative()
                 state['override'] = {}
+                state['tampered'] = True; negative(); state['tampered'] = False
+                for override in [{'token_type': 'MAC'}, {'expires_in': 900}, {'refresh_token': client_secret},
+                                 {'access_token': 'x'*65537}, {'access_token': None}]:
+                    state['response_override'] = override; negative()
+                state['response_override'] = {}
+                state['redirect'] = True; negative(); state['redirect'] = False
+                assert not state.get('redirect_followed'), 'broker followed an OAuth redirect'
+                state['status'] = 429; negative(); state['status'] = 200
+                state['delay'] = 6
+                before = len(processes)
+                p, out = launch()
+                wait(lambda: 'broker_renewal_refused' in logs[before].read_text(), seconds=7)
+                assert not (out/'catalog.jwt').exists()
+                stop(p); state['delay'] = 0
+                idp['modes']['d09-renew-a'] = 'error'; negative(); idp['modes'].pop('d09-renew-a')
+                # Fail while acquiring a candidate, after startup validated the
+                # writable directory, without filling a shared filesystem.
+                entered.clear(); state['delay'] = .8
+                p, out = launch(); assert entered.wait(5)
+                out.chmod(0o500)
+                p.wait(timeout=8); assert p.returncode != 0 and not (out/'catalog.jwt').exists()
+                out.chmod(0o700); state['delay'] = 0
+                # A target substitution between acquisition and publication must
+                # refuse without exposing the anonymous candidate or touching a decoy.
+                entered.clear(); state['delay'] = .8
+                p, out = launch(); assert entered.wait(5)
+                decoy = work/'race-decoy'; decoy.write_text('fixture-decoy'); decoy.chmod(0o400)
+                (out/'catalog.jwt').symlink_to(decoy)
+                p.wait(timeout=8)
+                assert p.returncode != 0 and decoy.read_text() == 'fixture-decoy'
+                assert not list(out.glob('.token-*'))
+                state['delay'] = 0
                 # Certificate and redirect refusal must not become a successful
                 # token response via any fallback.
                 negative({'ca_file': str(work/'clock-public.pem')})
