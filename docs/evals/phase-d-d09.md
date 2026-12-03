@@ -1,17 +1,23 @@
 # D09 token broker qualification
 
 Implementation follows the coordinator-approved [design](../TOKEN-BROKER.md).
-Native amd64/arm64 evidence is required; until actual PR Actions artifacts are
-inspected, every D09 acceptance case is **BLOCKED / not yet verified**.
+Native amd64/arm64 evidence is required. The table below records the initial
+**BLOCKED / not yet verified** state at implementation submission, not a claim
+about later runs. Per-revision Actions artifacts are authoritative;
+[PR #17](https://github.com/datopsis/datopsis-authz/pull/17) records the inspected
+qualification result and exact tested head. Never promote an uninspected or
+missing prerequisite to PASS.
 
 The existing native jobs run `broker::tests` and the shipped binary in the
-existing TLS PostgreSQL/serve fixture (`evaluation/d09/contracts.py`). The
+existing TLS PostgreSQL/serve fixture (`evaluation/d09/contracts.py`), before
+external fixture-image builds so failures surface early without duplicating a
+suite or bypassing any later gate. The
 identity endpoints and signed clock observations in this harness are explicit
 mocks. The unchanged Sail fixture additionally obtains genuine Rauthy machine
 tokens for A/B and requires an authenticated-client claim plus a successful
 verified catalog control. Missing client claims remain BLOCKED.
 
-| Required behavior | amd64 | arm64 |
+| Required behavior | amd64 initial | arm64 initial |
 | --- | --- | --- |
 | Genuine Rauthy authenticated-client claim prerequisite | BLOCKED | BLOCKED |
 | Replacement before expiry and atomic readers | BLOCKED | BLOCKED |

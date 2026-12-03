@@ -23,6 +23,7 @@ def run(root, command, sql, post, env, binary, idp, record):
     results = {'source': os.environ['SOURCE_REVISION'], 'architecture': os.environ['INTEGRATION_ARCH'],
                'fixture': 'mock Rauthy/clock; shipped binary; real TLS PostgreSQL/serve', 'cases': {}}
     def case(name, fn):
+        first = len(processes)
         def checked():
             value = fn()
             results['cases'][name] = {'status': 'PASS', 'evidence': value}
@@ -30,6 +31,18 @@ def run(root, command, sql, post, env, binary, idp, record):
         record(name, checked)
         if name not in results['cases']:
             results['cases'][name] = {'status': 'FAIL', 'reason': 'native assertion failed; see serve harness'}
+        diagnostics = []
+        allowed = {'Error: broker_failed', 'broker_output_refused', 'broker_configuration_refused',
+                   'broker_client_secret_refused', 'broker_decision_secret_refused', 'broker_audit_login_refused',
+                   'broker_renewal_refused', 'broker_cleanup_failed', 'broker_clock_discontinuity'}
+        for index in range(first, len(processes)):
+            proc, _ = processes[index]
+            stop(proc)
+            # Never retain arbitrary process output, even on a failed canary
+            # test. Only literal service codes may enter the public artifact.
+            codes = sorted(set(logs[index].read_text(errors='replace').splitlines()) & allowed)
+            diagnostics.append({'exit_code': proc.returncode, 'codes': codes})
+        results['cases'][name]['diagnostics'] = diagnostics
         report.write_text(json.dumps(results, indent=2)+'\n')
     encode = lambda data: base64.urlsafe_b64encode(data).rstrip(b'=')
     def jwt(claims):
@@ -138,9 +151,13 @@ def run(root, command, sql, post, env, binary, idp, record):
         def stop(proc):
             if proc.poll() is None: proc.send_signal(signal.SIGTERM); proc.wait(timeout=8)
         def negative(changes=None):
+            index = len(logs)
             proc, output = launch(changes)
-            time.sleep(1.3)
-            try: assert not (output/'catalog.jwt').exists(), 'invalid configuration/token was published'
+            try:
+                # Absence before startup completes is not a refusal oracle.
+                wait(lambda: proc.poll() is not None or 'broker_renewal_refused' in logs[index].read_text())
+                assert proc.poll() is None or proc.returncode != 0, 'broker silently exited successfully'
+                assert not (output/'catalog.jwt').exists(), 'invalid configuration/token was published'
             finally: stop(proc)
         def decode(token):
             return json.loads(base64.urlsafe_b64decode(token.split('.')[1]+'=='))
@@ -233,7 +250,11 @@ def run(root, command, sql, post, env, binary, idp, record):
             case('D09_revoked_membership', revoked)
             idp['users']['d09-renew-a'] = ['readers']; state['delay'] = 0
             def failures():
-                clock_mode['healthy'] = False; time.sleep(.6); negative(); clock_mode['healthy'] = True; time.sleep(.6)
+                clock_mode['healthy'] = False
+                wait(lambda: decode((work/'clock.jwt').read_text())['nodes']['broker']['offset_us'] == 3_000_000)
+                negative()
+                clock_mode['healthy'] = True
+                wait(lambda: decode((work/'clock.jwt').read_text())['nodes']['broker']['offset_us'] == 0)
                 state['jwks_status'] = 503; negative(); state['jwks_status'] = 200
                 for override in [{'exp': int(time.time())-1}, {'exp': int(time.time())+1800}]:
                     state['override'] = override; negative()

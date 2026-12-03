@@ -140,6 +140,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - run: python3 scripts/tls-smoke.py
+      - name: D09 token-broker unit contracts
+        if: ${{ !cancelled() }}
+        run: |
+          RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::
+      - name: Slice 4c adversarial serve harness (shipped binary, TLS PostgreSQL, mock Rauthy)
+        if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
+        run: python3 scripts/adversarial-serve.py reports/images/authz/binary
       - name: Build pinned owner fixture images without source changes
         run: |
           sudo apt-get install -y rpm podman gnupg argon2
@@ -225,17 +233,9 @@ jobs:
           mkdir -p reports/s4c
           RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-core -p authz-serve --locked --no-fail-fast -- --ignored adversarial 2>&1 | tee reports/s4c/unit-tests.log
-      - name: D09 token-broker unit contracts
-        if: ${{ !cancelled() }}
-        run: |
-          RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
-            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::
       - name: Slice 4c adversarial image filesystem and configuration checks
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-images.py
-      - name: Slice 4c adversarial serve harness (shipped binary, TLS PostgreSQL, mock Rauthy)
-        if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
-        run: python3 scripts/adversarial-serve.py reports/images/authz/binary
       - name: Slice 4c adversarial runtime (S2 fixture, stock Trino OPA, catalog renames)
         if: ${{ !cancelled() && steps.images.outcome == 'success' }}
         run: .venv/bin/python evaluation/s4c/run.py
