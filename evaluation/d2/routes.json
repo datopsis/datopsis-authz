@@ -1,0 +1,16 @@
+{
+  "lakekeeper_commit": "a8e013b30e99e5a184486fe166c3ffb3781a7c36",
+  "issuance_routes": [
+    {"method":"GET", "path":"/catalog/v1/config", "kind":"config"},
+    {"method":"GET", "path":"/catalog/v1/{warehouse}/namespaces/ns/tables/table", "kind":"load"},
+    {"method":"GET", "path":"/catalog/v1/{warehouse}/namespaces/ns/tables/table/credentials", "kind":"credentials"},
+    {"method":"POST", "path":"/catalog/v1/{warehouse}/namespaces/ns/tables", "kind":"create"},
+    {"method":"POST", "path":"/catalog/v1/{warehouse}/namespaces/ns/register", "kind":"register"},
+    {"method":"GET", "path":"/catalog/v1/{warehouse}/namespaces/ns/views/view", "kind":"view"},
+    {"method":"POST", "path":"/catalog/v1/{warehouse}/namespaces/ns/views", "kind":"view"},
+    {"method":"POST", "path":"/catalog/v1/{warehouse}/namespaces/ns/views/view", "kind":"view"},
+    {"method":"GET", "path":"/lakekeeper/v1/{warehouse}/namespaces/ns/generic-tables/table", "kind":"generic"},
+    {"method":"GET", "path":"/lakekeeper/v1/{warehouse}/namespaces/ns/generic-tables/table/credentials", "kind":"generic"},
+    {"method":"POST", "path":"/lakekeeper/v1/{warehouse}/namespaces/ns/generic-tables", "kind":"generic"}
+  ]
+}
