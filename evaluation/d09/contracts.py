@@ -246,6 +246,22 @@ def run(root, command, sql, post, env, binary, idp, record):
                     else: target.write_text('fixture-decoy'); target.chmod(0o644)
                     p, _ = launch(output=out); p.wait(timeout=5); assert p.returncode != 0
                     assert decoy.read_text() == 'fixture-decoy'
+                # Audit-only login cannot inherit or obtain graph writes. All
+                # roles below live only in this throwaway mocked fixture.
+                for name, grants in [('d09_column', 'GRANT UPDATE(graph) ON authz_state TO d09_column'),
+                                     ('d09_inherit', 'GRANT authz_service TO d09_inherit')]:
+                    sql("CREATE ROLE "+name+" LOGIN PASSWORD '"+audit_password+"'")
+                    sql('GRANT USAGE ON SCHEMA public TO '+name+'; GRANT SELECT, INSERT ON authz_audit TO '+name)
+                    sql(grants)
+                    bad = secrets/name
+                    bad.write_text(audit_url.replace('authz_broker:', name+':')); bad.chmod(0o400)
+                    p, out = launch(); stop(p)
+                    cfgpath = work/f'config-{len(processes)-1}.json'
+                    logpath = work/(name+'-log'); log = logpath.open('w'); logs.append(logpath)
+                    p = subprocess.Popen([str(binary),'token-broker'], env={**env,'TOKEN_BROKER_CONFIG_FILE':str(cfgpath),
+                                         'AUTHZ_DATABASE_URL_FILE':str(bad)},stdout=log,stderr=log)
+                    processes.append((p,log)); p.wait(timeout=8)
+                    assert p.returncode != 0 and not (out/'catalog.jwt').exists()
                 # Audit DB unavailability: a nonexistent database is used, never
                 # a destructive mutation to a live service or shared fixture.
                 bad = secrets/'unavailable-database'

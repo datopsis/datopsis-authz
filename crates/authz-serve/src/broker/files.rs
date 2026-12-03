@@ -1,6 +1,7 @@
 //! Linux directory-descriptor anchored publication; no shell or secret arguments.
 use anyhow::{Result, ensure};
 use std::{
+    ffi::CString,
     fs::{File, OpenOptions, Permissions},
     io::{Read, Write},
     os::{
@@ -11,10 +12,19 @@ use std::{
 };
 const NOFOLLOW: i32 = 0x20000;
 const DIRECTORY: i32 = 0x10000;
+const NONBLOCK: i32 = 0x800;
+const TMPFILE: i32 = 0x410000;
 unsafe extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
     fn prctl(option: i32, ...) -> i32;
     fn getuid() -> u32;
+    fn linkat(
+        oldfd: i32,
+        old: *const std::ffi::c_char,
+        newfd: i32,
+        new: *const std::ffi::c_char,
+        flags: i32,
+    ) -> i32;
 }
 pub fn harden() -> Result<()> {
     // PR_SET_DUMPABLE=0 also prevents same-UID process memory inspection.
@@ -61,12 +71,15 @@ pub fn secret(path: &str) -> Result<String> {
             .ok_or_else(|| anyhow::anyhow!("secret directory"))?,
     )?;
     owned(&dir.metadata()?, 0o700)?;
-    let file = OpenOptions::new().read(true).custom_flags(NOFOLLOW).open(
-        PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(
-            p.file_name()
-                .ok_or_else(|| anyhow::anyhow!("secret name"))?,
-        ),
-    )?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | NONBLOCK)
+        .open(
+            PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(
+                p.file_name()
+                    .ok_or_else(|| anyhow::anyhow!("secret name"))?,
+            ),
+        )?;
     let m = file.metadata()?;
     owned(&m, 0o400)?;
     ensure!(
@@ -96,7 +109,9 @@ impl Output {
         let tmpfs = std::fs::read_to_string("/proc/self/mountinfo")?
             .lines()
             .any(|line| {
-                let Some((left, right)) = line.split_once(" - ") else { return false; };
+                let Some((left, right)) = line.split_once(" - ") else {
+                    return false;
+                };
                 let fields: Vec<_> = left.split_whitespace().collect();
                 right.split_whitespace().next() == Some("tmpfs")
                     && fields
@@ -152,31 +167,63 @@ impl Output {
         File::open("/dev/urandom")?.read_exact(&mut random)?;
         let name = format!(".token-{:032x}", u128::from_ne_bytes(random));
         let path = self.path(&name);
+        // A named temporary in this directory would already be readable by the
+        // same-UID engine through its read-only mount, before audit/revalidation.
+        // O_TMPFILE keeps the candidate unlinked until publication is authorized.
         let mut file = OpenOptions::new()
             .write(true)
-            .create_new(true)
             .mode(0o600)
-            .custom_flags(NOFOLLOW)
-            .open(&path)?;
-        let pending = Pending { path };
+            .custom_flags(TMPFILE)
+            .open(self.path("."))?;
         file.write_all(token.as_bytes())?;
         file.set_permissions(Permissions::from_mode(0o400))?;
         file.sync_all()?;
-        Ok(pending)
+        Ok(Pending {
+            file,
+            path,
+            linked: false,
+        })
     }
-    pub fn publish(&self, pending: Pending) -> Result<()> {
+    pub fn publish(&self, mut pending: Pending) -> Result<()> {
         self.validate_target()?;
+        let source = CString::new(format!("/proc/self/fd/{}", pending.file.as_raw_fd()))?;
+        let basename = CString::new(
+            pending
+                .path
+                .file_name()
+                .ok_or_else(|| anyhow::anyhow!("temporary name"))?
+                .as_encoded_bytes(),
+        )?;
+        // AT_FDCWD + AT_SYMLINK_FOLLOW links this process's anonymous inode;
+        // unlike AT_EMPTY_PATH this needs no CAP_DAC_READ_SEARCH capability.
+        let result = unsafe {
+            linkat(
+                -100,
+                source.as_ptr(),
+                self.dir.as_raw_fd(),
+                basename.as_ptr(),
+                0x400,
+            )
+        };
+        if result != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        pending.linked = true;
         std::fs::rename(&pending.path, self.path("catalog.jwt"))?;
         self.dir.sync_all()?;
         Ok(())
     }
 }
 pub struct Pending {
+    file: File,
     path: PathBuf,
+    linked: bool,
 }
 impl Drop for Pending {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if self.linked {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -185,5 +232,40 @@ impl Drop for Output {
         if self.remove().is_err() {
             eprintln!("broker_cleanup_failed");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn d09_candidate_is_invisible_to_directory_readers_until_publication() {
+        let mut random = [0u8; 16];
+        File::open("/dev/urandom")
+            .unwrap()
+            .read_exact(&mut random)
+            .unwrap();
+        let path = PathBuf::from(format!(
+            "/dev/shm/d09-unit-{:032x}",
+            u128::from_ne_bytes(random)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+        {
+            let output = Output::open(&path).unwrap();
+            let pending = output.prepare("SECRET-CANDIDATE").unwrap();
+            assert_eq!(std::fs::read_dir(&path).unwrap().count(), 1); // writer lock only
+            assert!(!path.join("catalog.jwt").exists());
+            output.publish(pending).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(path.join("catalog.jwt")).unwrap(),
+                "SECRET-CANDIDATE"
+            );
+            assert!(Output::open(&path).is_err());
+            assert!(path.join("catalog.jwt").exists());
+        }
+        assert!(!path.join("catalog.jwt").exists());
+        std::fs::remove_file(path.join(".broker.lock")).unwrap();
+        std::fs::remove_dir(path).unwrap();
     }
 }

@@ -229,7 +229,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           RUSTC="${AUTHZ_NATIVE_RUST_BIN:?verified native toolchain required}/rustc" RUSTDOC="$AUTHZ_NATIVE_RUST_BIN/rustdoc" \
-            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::tests
+            CARGO_TARGET_DIR="$RUNNER_TEMP/s4c-target" "$AUTHZ_NATIVE_RUST_BIN/cargo" test -p authz-serve --locked broker::
       - name: Slice 4c adversarial image filesystem and configuration checks
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-images.py

@@ -95,10 +95,13 @@ native fixture and deployment checks, not just a path naming convention.
 
 Use a fixed basename. Open and validate the trusted directory without following
 symlinks; reject unsafe ownership/mode, path traversal, symlink, multiply linked or nonregular
-output entries. Create an unpredictable same-directory temporary file with
-exclusive creation, no symlink following and mode 0600 under umask 077; write
-only the access-token bytes, set final mode 0400, flush, and atomically rename
-within that directory. Use directory-relative operations to resist replacement
+output entries. Create an unlinked same-filesystem temporary inode (`O_TMPFILE`), mode 0600;
+write only the access-token bytes and set final mode 0400 and flush. Only after
+final authorization and committed audit intent, link it under an unpredictable
+exclusive name in the directory and atomically rename it. A named temporary
+created earlier would be readable by the same-UID engine before authorization,
+even through a read-only mount; no such candidate may be visible. Unsupported
+anonymous-inode/link operations fail closed, without a named-file fallback. Use directory-relative operations to resist replacement
 races. Clean up temporary files on failure; never truncate the live file.
 Bound the interval between final authorization/audit and rename; recheck expiry
 and the final membership deadline before rename. One deployment-managed writer

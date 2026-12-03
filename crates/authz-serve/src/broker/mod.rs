@@ -431,6 +431,7 @@ impl Broker {
         let start = Instant::now();
         if !self.membership().await? {
             self.output.remove()?;
+            self.audit("broker_membership_refused", None, false).await?;
             return Ok(false);
         }
         let clock = self.clock()?;
@@ -627,10 +628,12 @@ mod tests {
             let mut value0 = json!({"sub":"team-a","iss":"https://idp.test/auth/v1","aud":"team-a",
                 "iat":100,"exp":1000,"client_id":"team-a"});
             value0[field] = value;
-            assert!(serde_json::from_value::<Claims>(value0)
-                .unwrap()
-                .validate(&config(), 100)
-                .is_err());
+            assert!(
+                serde_json::from_value::<Claims>(value0)
+                    .unwrap()
+                    .validate(&config(), 100)
+                    .is_err()
+            );
         }
     }
     #[test]
@@ -670,9 +673,11 @@ mod tests {
         assert!(c.validate(103).is_err());
         let mut bad = value;
         bad["nodes"]["broker"]["offset_us"] = json!(2_500_001);
-        assert!(serde_json::from_value::<Clock>(bad)
-            .unwrap()
-            .validate(101)
-            .is_err());
+        assert!(
+            serde_json::from_value::<Clock>(bad)
+                .unwrap()
+                .validate(101)
+                .is_err()
+        );
     }
 }
