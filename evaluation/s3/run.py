@@ -185,7 +185,6 @@ def evaluate():
                                   verified_catalog_status=response.status_code)
         RESULTS['cases']['D09_machine_client_claim'] = dict(status='PASS',evidence=evidence)
         save('results.json',RESULTS)
-    machine_claim_control()
 
     import pyarrow as pa
     admin = catalog.pyiceberg(operator)
@@ -202,6 +201,9 @@ def evaluate():
         response = catalog.http.request('GET',catalog.base+'/catalog/v1/config',
             params={'warehouse':catalog.warehouse},headers={'Authorization':'Bearer '+token})
         assert response.status_code == 200, (name,'team catalog token',response.status_code)
+    # Catalog config also requires the team namespace grant. Validate the real
+    # token only after the unchanged provisioning/authorization control above.
+    machine_claim_control()
     launch(catalog,key,team_tokens)
     paths = {name:token_file(name,token) for name,token in tokens.items()}
     record('valid',lambda:{name:probe(path,'OK') for name,path in paths.items()})
