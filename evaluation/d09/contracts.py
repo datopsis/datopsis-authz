@@ -238,6 +238,9 @@ def run(root, command, sql, post, env, binary, idp, record):
                 for override in [{'exp': int(time.time())-1}, {'exp': int(time.time())+1800}]:
                     state['override'] = override; negative()
                 state['override'] = {}
+                state['override'] = {'iat': int(time.time())-600, 'exp': int(time.time())+300}
+                negative()  # A cached old token is not a successful renewal.
+                state['override'] = {}
                 state['tampered'] = True; negative(); state['tampered'] = False
                 for override in [{'token_type': 'MAC'}, {'expires_in': 900}, {'refresh_token': client_secret},
                                  {'access_token': 'x'*65537}, {'access_token': None}]:

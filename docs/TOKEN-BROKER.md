@@ -114,7 +114,9 @@ that Sail 0.7.3 rereads the file during a retained engine session. That is a
 separate integration/engine qualification gate.
 
 For verified lifetime L, target renewal at `iat + 2L/3` (600 s for L=900 s),
-with only bounded earlier jitter. Never publish an already expired token or one
+with only bounded earlier jitter. Reject cached responses whose renewal target
+is already due; never replay an old token as a renewal or enter an immediate
+renewal loop. Never publish an already expired token or one
 with less than 30 s remaining. If lifetime is too short for that safety margin,
 refuse rather than write an immediately unusable file. Schedule waits with a
 monotonic clock and recheck UTC expiry at every publication; clock rollback,

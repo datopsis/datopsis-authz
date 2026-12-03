@@ -230,6 +230,13 @@ fn now() -> Result<u64> {
 fn schedule(iat: u64, exp: u64) -> u64 {
     iat + (exp - iat) * 2 / 3
 }
+fn publishable(iat: u64, exp: u64, time: u64) -> Result<()> {
+    ensure!(
+        exp > time.saturating_add(30) && schedule(iat, exp) > time,
+        "stale renewal"
+    );
+    Ok(())
+}
 struct Candidate {
     correlation: String,
     token: String,
@@ -415,10 +422,10 @@ impl Broker {
         ensure!(
             claims.exp >= start
                 && claims.exp - start >= remaining
-                && claims.exp.saturating_sub(time) <= remaining
-                && claims.exp > time.saturating_add(30),
+                && claims.exp.saturating_sub(time) <= remaining,
             "response lifetime mismatch"
         );
+        publishable(claims.iat, claims.exp, time)?;
         Ok(Candidate {
             correlation: format!("{}-{}", self.epoch, self.started.elapsed().as_nanos()),
             token: token.to_owned(),
@@ -437,11 +444,13 @@ impl Broker {
         let clock = self.clock()?;
         self.audit("broker_publication_intent", Some(c), true)
             .await?;
-        clock.validate(self.time()?)?;
+        let time = self.time()?;
+        clock.validate(time)?;
         ensure!(
-            start.elapsed() < Duration::from_millis(250) && c.exp > self.time()?.saturating_add(30),
+            start.elapsed() < Duration::from_millis(250),
             "publication deadline"
         );
+        publishable(c.iat, c.exp, time)?;
         self.output.publish(pending)?;
         self.audit("broker_replaced", Some(c), true).await?;
         Ok(true)
@@ -645,6 +654,9 @@ mod tests {
         );
         assert_eq!(retry_delay(1, false), 30);
         assert_eq!(schedule(100, 148), 132);
+        assert!(publishable(100, 1000, 100).is_ok());
+        assert!(publishable(100, 1000, 700).is_err());
+        assert!(publishable(100, 1000, 701).is_err());
         assert!(https("http://idp.test").is_err());
         assert!(https("https://secret@idp.test").is_err());
         let mut c = config();
