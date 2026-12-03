@@ -287,8 +287,8 @@ the owned output where possible; receivers must enforce expiry after crashes.
 Set `AUTHZ_DATABASE_URL_FILE` and `AUTHZ_DATABASE_CA_FILE` for a separately provisioned audit-only
 login on the existing schema (schema USAGE and audit SELECT/INSERT only). The URL file has the same private secret-file requirements. Serve/gateway runtime
 privilege validation remains unchanged; the broker additionally refuses any graph
-or issuance access, inherited/column write privileges, ownership or privileged
-role membership. Provision the broker login through the operator, never runtime
+or issuance access, inherited/column write privileges, ownership, replication,
+any membership in another role, or a session authenticated as a different role. Provision the broker login through the operator, never runtime
 DDL. No migration or dependency edge is added.
 A publication error stops the process, including completion-audit failure; this
 is stricter than continuing after ambiguous delivery. Token acquisition errors

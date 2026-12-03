@@ -31,12 +31,13 @@ impl Database {
             "unsafe broker audit login"
         );
         let (unsafe_privileges,): (bool,) = query_as(
-            "SELECT has_table_privilege(current_user, 'authz_state', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            "SELECT current_user <> session_user
+             OR has_table_privilege(current_user, 'authz_state', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              OR has_any_column_privilege(current_user, 'authz_state', 'SELECT,INSERT,UPDATE,REFERENCES')
              OR has_table_privilege(current_user, 'authz_credential_issuance', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
              OR has_any_column_privilege(current_user, 'authz_credential_issuance', 'SELECT,INSERT,UPDATE,REFERENCES')
              OR has_any_column_privilege(current_user, 'authz_audit', 'UPDATE,REFERENCES')
-             OR EXISTS (SELECT 1 FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER') AND (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb))
+             OR EXISTS (SELECT 1 FROM pg_roles WHERE pg_has_role(current_user, oid, 'MEMBER') AND (rolname <> current_user OR rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication))
              OR EXISTS (SELECT 1 FROM pg_tables WHERE schemaname=current_schema() AND tablename IN ('authz_state','authz_audit','authz_credential_issuance') AND pg_has_role(current_user, tableowner, 'MEMBER'))"
         ).fetch_one(&db.0).await?;
         anyhow::ensure!(!unsafe_privileges, "broker login must be audit only");

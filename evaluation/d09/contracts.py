@@ -234,11 +234,12 @@ def run(root, command, sql, post, env, binary, idp, record):
             state['override'] = {}; state['missing'] = []
             def revoked():
                 entered.clear(); state['delay'] = .8
+                before = int(sql("SELECT count(*) FROM authz_audit WHERE reason='broker_membership_refused' AND principal='oidc~d09-renew-a'"))
                 proc, output = launch()
                 assert entered.wait(5), 'no grant request to race'
                 idp['users']['d09-renew-a'] = []
                 acknowledged = time.monotonic()
-                time.sleep(1.3)
+                wait(lambda: int(sql("SELECT count(*) FROM authz_audit WHERE reason='broker_membership_refused' AND principal='oidc~d09-renew-a'")) > before, seconds=4)
                 assert not (output/'catalog.jwt').exists(), 'in-flight grant bypassed live revocation'
                 assert time.monotonic()-acknowledged < 5
                 stop(proc)
@@ -313,7 +314,9 @@ def run(root, command, sql, post, env, binary, idp, record):
                 # Audit-only login cannot inherit or obtain graph writes. All
                 # roles below live only in this throwaway mocked fixture.
                 for name, grants in [('d09_column', 'GRANT UPDATE(graph) ON authz_state TO d09_column'),
-                                     ('d09_inherit', 'GRANT authz_service TO d09_inherit')]:
+                                     ('d09_inherit', 'GRANT authz_service TO d09_inherit'),
+                                     ('d09_server_file', 'GRANT pg_write_server_files TO d09_server_file'),
+                                     ('d09_replication', 'ALTER ROLE d09_replication WITH REPLICATION')]:
                     sql("CREATE ROLE "+name+" LOGIN PASSWORD '"+audit_password+"'")
                     sql('GRANT USAGE ON SCHEMA public TO '+name+'; GRANT SELECT, INSERT ON authz_audit TO '+name)
                     sql(grants)

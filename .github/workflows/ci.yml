@@ -148,6 +148,14 @@ jobs:
       - name: Slice 4c adversarial serve harness (shipped binary, TLS PostgreSQL, mock Rauthy)
         if: ${{ !cancelled() && steps.hardened-build.outcome == 'success' }}
         run: python3 scripts/adversarial-serve.py reports/images/authz/binary
+      - name: Retain D09 contract evidence immediately
+        if: ${{ always() && !cancelled() && steps.hardened-build.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: d09-contracts-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: reports/d09/contracts.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Build pinned owner fixture images without source changes
         run: |
           sudo apt-get install -y rpm podman gnupg argon2
