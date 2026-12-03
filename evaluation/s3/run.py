@@ -160,9 +160,16 @@ def evaluate():
     # config request below. Only sanitized binding metadata enters evidence.
     def machine_claim_control():
         evidence = {}
-        for name, token in team_tokens.items():
-            claims = decode(token)[1]
+        for name in team_tokens:
             client = 'sail-team-'+name
+            response = provider.http.json('POST',provider.discovery['token_endpoint'], data={
+                'grant_type':'client_credentials','client_id':client,
+                'client_secret':provider.client_secrets[client],'scope':'openid'})
+            token = secret(response['access_token'])
+            assert response['token_type'].lower() == 'bearer' and isinstance(response['expires_in'],int)
+            assert not response.get('refresh_token') and not response.get('id_token'), 'unexpected Rauthy grant type'
+            header, claims = decode(token)
+            assert header['alg'] == 'RS256' and header.get('kid'), 'unsupported Rauthy signing algorithm'
             bindings = {k: claims[k] for k in ('azp','client_id') if k in claims}
             if not bindings:
                 RESULTS['cases']['D09_machine_client_claim'] = dict(status='BLOCKED',
