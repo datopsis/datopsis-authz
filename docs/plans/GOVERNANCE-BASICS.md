@@ -1,7 +1,8 @@
 # Governance basics: first post-MVP authorization bundle
 
 Status: proposed plan for owner review, 2026-11-29. Approval of the bundle is
-recorded; approval of this design and of implementation slices is still required.
+recorded. Owner decisions 1-2 were answered on 2026-12-20; decisions 3-10 are
+pending (paused for the architecture discussion). Implementation go remains separate.
 This PR changes documentation only and branches from `main`. It neither merges
 the MVP stack nor authorizes production rollout.
 
@@ -12,6 +13,10 @@ Automatic classification, lineage, approval portals, delegated stewardship,
 recertification campaigns, proof tooling and SIEM export are separate work.
 Option 8 uses an operator-managed API here; the self-service approval workflow
 (option 7) is not a prerequisite for that narrower capability.
+
+Owner naming decision, 2026-12-24: **davit** is the new name of
+`datopsis-authz`; move timing is not decided. Existing repository names and pinned
+code links below remain historical references.
 
 ## 1. Evidence and implementation baseline
 
@@ -168,22 +173,27 @@ incident information; enforce length bounds and access controls.
 
 ### 4.1 Classification tags (option 1)
 
-**Model:** administrator-controlled tag vocabulary with a version and bounded
-values; namespace/table/column assignments include source actor, reason and
-revision. Compute effective tags as a union of ancestor and local assignments;
-a child cannot remove an inherited tag. Explicit removal of the ancestor tag
-needs the same privileged review as assignment changes. Unknown vocabulary,
-missing schema/binding or invalid inheritance quarantines the table. A namespace
-tag sets the enforcing-engine requirement for all descendants. Manual labeling
-only; correctness of labels remains an owner responsibility.
+**Model (owner decision 2, 2026-12-20):** classification is configurable.
+The platform admin sets the tag vocabulary, inheritance rules and untagged
+default. The shipped default is blocked/pending; switching to `open` is an
+explicit, logged admin action and produces a startup warning. An explicitly
+configured open untagged default does not disable the governed-table engine rule
+or turn unknown/stale schema or invalid policy state into an allow.
+Team/namespace owners may tighten within the admin floor, never loosen it.
+Tags and settings live in the authz store; there is no separate tag service or
+Atlas+Ranger-style tag-sync. Assignment records retain actor, reason and revision.
+Manual labeling only; correctness of labels remains an owner responsibility.
 
-**API/audit:** proposed set/remove classification operations require
-`manage_classification`, separate from data read and grant ownership; expected
-revision, mandatory reason, audit of previous/new effective tags and transition
-state. Tag reads require metadata authorization. No end-user Iceberg property or
-client field can set authoritative tags. A catalog schema change invalidates
-column qualification until trusted field-ID bindings and types are refreshed;
-drop/recreate or rename cannot transfer permission to a different UUID/field ID.
+**API/audit:** CLI plus admin API first; a web UI is a later separate project.
+Classification management is separate from data read and grant ownership, with
+explicit delegation constrained by the admin floor. Every tag, setting and
+delegation change writes who, when, old value, new value and reason to the existing
+append-only audit table; external export comes later. Retain expected revisions
+and mandatory reasons. Tag reads require metadata authorization. No end-user
+Iceberg property or client field can set authoritative tags. A catalog schema
+change invalidates column qualification until trusted field-ID bindings and types
+are refreshed; drop/recreate or rename cannot transfer permission to a different
+UUID/field ID.
 
 **Enforcement:** catalog enforces metadata visibility and Phase D eligibility;
 Trino checks tag policies on table and selected columns and applies required
@@ -408,7 +418,7 @@ mock APIs. Keep empty/missing-ID removal rejection and legacy-removal recovery.
 
 | ID | Required behavior and negative cases | Extends |
 | --- | --- | --- |
-| G1 tags | Namespace/table/column tags restrict the intended UUID/field IDs; inherited tags cannot be removed by a child owner; unknown tag, missing classification, stale schema, rename/drop/recreate, forged catalog properties and unbound aliases deny; tagging a table cannot leave a valid direct-read route. | C1/C2/C6/C7; F2/F5 |
+| G1 tags | Namespace/table/column tags restrict the intended UUID/field IDs; admin-configured inheritance and untagged defaults apply; team/namespace owners can tighten but never loosen the admin floor; shipped untagged state is blocked/pending, opening requires an explicit audited admin change and startup warning; tag/setting/delegation changes record who/when/old/new/reason; unknown tag, missing classification, stale schema, rename/drop/recreate, forged catalog properties and unbound aliases deny; tagging a table cannot leave a valid direct-read route. | C1/C2/C6/C7; F2/F5 |
 | G2 ABAC | Matching live attributes allow only intended resources; old JWT/group assertions and self-elevated claims grant nothing; removed group/changed clearance denies fresh access within the measured live-source bound (cache <=250 ms, C4 outer bound <=30 s); missing/type-confused/disabled/mismatched/redirected/5xx sources deny without stale fallback; unrelated grants remain usable after a malformed permit record. | C3/C4/C7; F1/F6, O1/O5 |
 | G3 rows/masks | Two users with distinct regions see exact disjoint row IDs and required masked values on scalar/batch endpoints; read is required in addition to exception grants; quote/case/Unicode tricks, NULL/missing attributes, schema/type drift and conflicting rules cannot reveal rows/columns. No omitted batch index unmasks a required column. | C1/C2/C5/C7; F5 |
 | G4 engine boundary | PyIceberg, Sail (including a team member with Trino access), direct credential refresh, aliases/views and alternate endpoints receive no governed-table credentials; only qualified Trino gets engine-internal scope. Test direct object-path attempts without static keys in Phase D; pending qualification blocks governance activation. | C5/C6/C7; Phase D contract |
@@ -477,6 +487,13 @@ PR changes no downloader, workflows, code, dependencies or locks.
 
 ## 7. Risks, dependencies and cross-repository follow-ups
 
+Owner architecture decision, 2026-12-24: the end-state engine is our own
+**DataFusion service**. Decision 1's Trino-only governed-read scope will be
+revisited when that engine exists and proves it enforces tags, row filters and
+masks. This is a future qualification dependency, not permission to route governed
+reads through an unqualified engine. The architecture discussion pauses decisions
+3-10; it does not authorize implementation or decide the davit move timing.
+
 - **Storage bypass/transition window:** Phase D controls qualification and key
   removal. Outstanding credentials and cached/running queries prevent immediate
   retrospective revocation. Gate activation on its measured bound and quarantine.
@@ -527,48 +544,56 @@ PR; no cross-repository architecture validation is claimed.
 
 ## 8. OWNER DECISIONS
 
-All recommendations below are proposals, not new owner approvals. Resolve in
-order where they block a slice; implementation go remains a separate decision.
+Decisions 1-2 were answered by the owner on **2026-12-20**. Decisions 3-10
+are **pending (paused for the architecture discussion)**; their recommendations
+remain proposals. Implementation go remains a separate decision.
 
-1. **Engine scope and rollout:** recommend Trino-only governed reads; deny current
-   Sail/direct clients for tagged/row/masked and per-user-ABAC tables. Require
-   Phase D qualified engine identity/static-key removal and safe transition
-   before activation. Accept reduced availability until those gates pass.
-2. **Classification authority/defaults:** recommend a centrally managed bounded
-   vocabulary, union inheritance, separate classification administrator and
-   `unclassified/pending` quarantine for unknown state. Explicitly classify existing
-   tables, rather than treating migration omissions as unrestricted.
-3. **ABAC sources:** recommend live Rauthy groups with existing 250 ms fail-closed
+1. **Engine scope and rollout — decided 2026-12-20:** governed reads (tags,
+   row filters and masks) are Trino-only until another engine proves it enforces
+   them; Sail/direct clients are refused. Revisit this decision when our own
+   DataFusion service exists and qualifies, per the 2026-12-24 architecture
+   decision. Phase D's engine-identity/static-key-removal and safe-transition
+   prerequisites still apply.
+2. **Classification authority/defaults — decided 2026-12-20:** classification is
+   **CONFIGURABLE**. The platform admin sets the tag vocabulary, inheritance and
+   untagged default. It ships blocked/pending; switching to `open` is an explicit,
+   logged admin action with a startup warning. Team/namespace owners may
+   **TIGHTEN** within the admin floor, never loosen. Tags live in the authz store,
+   with no separate tag service (unlike Atlas+Ranger tag-sync). Every tag, setting
+   and delegation change is written to the existing append-only audit table:
+   who, when, old, new and reason. External export comes later. Admin UX is CLI
+   plus admin API first; a web UI is a later separate project.
+3. **ABAC sources — pending (paused for the architecture discussion):** recommend live Rauthy groups with existing 250 ms fail-closed
    behavior plus administratively maintained typed region/department/clearance/
    project attributes in the graph first. Defer HR/device trust; qualify Rauthy
    live attribute fields separately if desired. No token-claim fallback.
-4. **Store/migration and legacy grants:** recommend versioned JSONB graph, owner-only
+4. **Store/migration and legacy grants — pending (paused for the architecture discussion):** recommend versioned JSONB graph, owner-only
    migrations and strict old-reader refusal. Inventory existing permanent grants
    and owner row/unmask exceptions; keep legacy records explicit until the owner
    selects conversion/revocation, with no implicit governed-table exemption.
-5. **Expiry policy and time:** recommend 8 h default/7 d maximum for new ordinary
+5. **Expiry policy and time — pending (paused for the architecture discussion):** recommend 8 h default/7 d maximum for new ordinary
    grants, mandatory reason, exclusive expiry, PostgreSQL decision clock with
    <=1 s monitored uncertainty and conservative denial. Permanent machine/bootstrap
    grants require explicit admin capability. Scope the guarantee to fresh permits;
    stricter running-query cutoff needs separate engine work and approval.
-6. **Rows/masks/exceptions:** recommend bounded typed predicates and NULL masks,
+6. **Rows/masks/exceptions — pending (paused for the architecture discussion):** recommend bounded typed predicates and NULL masks,
    AND composition, explicit scoped expiring unmask/unrestricted-row grants,
    and no implicit owner bypass. Defer arbitrary SQL, hashing and parser dependencies.
-7. **Emergency authority/authentication:** recommend a dedicated live emergency
+7. **Emergency authority/authentication — pending (paused for the architecture discussion):** recommend a dedicated live emergency
    role, verified recent strong auth <=5 min, exact user/table/actions and <=15 min
    TTL, no delegation/renewal, mandatory incident/reason. Preserve masks, rows,
    storage restrictions and forbids. Do not add a general unrestricted superuser.
-8. **Emergency delivery/review operations:** recommend a configured verified-TLS
+8. **Emergency delivery/review operations — pending (paused for the architecture discussion):** recommend a configured verified-TLS
    incident webhook with acknowledged delivery before activation, durable outbox,
    separate dispatcher login, independent review within 24 h and overdue-review
    activation block. Owner must select the operational receiver/on-call owner;
    any new dependency needs coordinator approval before implementation.
-9. **Explanation visibility/simulation scope:** recommend admin-only what-if over
+9. **Explanation visibility/simulation scope — pending (paused for the architecture discussion):** recommend admin-only what-if over
    authorized snapshots; self-only decision-ID lookup with generic hidden-resource
    responses. Public deciding IDs only when resource and IDs are safe to disclose;
    full Cedar IDs/traces remain scoped admin/audit data, with honest implicit-deny
    reasons when no deciding policy exists.
-10. **Slice authorization and CI budget:** recommend GB0 -> GB1/GB2 -> GB3 -> GB4/GB5
+10. **Slice authorization and CI budget — pending (paused for the architecture discussion):** recommend GB0 -> GB1/GB2 -> GB3 -> GB4/GB5
     -> GB6, owner check-in after each, existing native Actions/security checks
     unchanged and T13 nightly/on-demand only. Approve the estimates as budgets
     to measure, plus the immediate integration diagram follow-up, before coding.
