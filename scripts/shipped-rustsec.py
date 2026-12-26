@@ -47,6 +47,12 @@ def image_inventory(name, path):
     return metadata
 
 
+def shipped_yanked(report, packages):
+    # audit_findings/classify validates warning shape before this is called.
+    return [row for row in report['warnings'].get('yanked', [])
+            if (row['package']['name'], row['package']['version']) in packages]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inventory-only', action='store_true')
@@ -75,16 +81,24 @@ def main():
         (directory/'cargo-auditable.json').write_text(json.dumps(metadata, indent=2)+'\n')
         packages = {(p['name'], p['version']) for p in metadata['packages'] if p.get('kind', 'runtime') == 'runtime'}
         classification = classify(report, packages)
+        yanked = shipped_yanked(report, packages)
         output = {'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
                   'database':report['database'], 'shipped_package_count':len(packages),
                   'cargo_lock_sha256': hashlib.sha256(Path('Cargo.lock').read_bytes()).hexdigest(),
                   'blocking_shipped':classification['blocking'],
+                  'blocking_shipped_yanked':yanked,
+                  'yanked_check': 'fail' if yanked else 'pass',
                   'report_only_shipped_no_patch':classification['report_only_no_patch'],
                   'nonblocking_build_only_or_unselected':classification['report_only_build_or_unselected'],
                   'report_only_non_advisory_warnings':classification['report_only_non_advisory_warnings']}
         (directory/'rustsec.json').write_text(json.dumps(output,indent=2)+'\n')
         write_summary(directory/'rustsec.md', name, classification)
-        blocked |= bool(classification['blocking'])
+        yank_summary = f'{name}: shipped yanked check: {"FAIL" if yanked else "PASS"} ({len(yanked)} yanked packages)'
+        print(yank_summary)
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
+                handle.write(yank_summary+'\n\n')
+        blocked |= bool(classification['blocking'] or yanked)
     return int(blocked)
 
 
