@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
         .ok();
     if std::env::args().nth(1).as_deref() == Some("version") {
         println!(
-            "datopsis Lakekeeper adapter {} / Lakekeeper 0.13.9 source a8e013b30e99e5a184486fe166c3ffb3781a7c36",
+            "datopsis Lakekeeper adapter {} / Lakekeeper 0.15.3 source b347211addeb40ff50755776f79ab45e48bc8210",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());

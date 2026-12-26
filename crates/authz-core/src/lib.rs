@@ -282,6 +282,7 @@ impl Store {
                 let allowed_parent = match resource.kind.as_str() {
                     "Server" => None,
                     "Project" => Some(&["Server"][..]),
+                    "Tag" => Some(&["Project"][..]),
                     "Warehouse" => Some(&["Project"][..]),
                     "Namespace" => Some(&["Warehouse", "Namespace"][..]),
                     "Table" | "View" | "GenericTable" => Some(&["Namespace"][..]),
@@ -300,7 +301,16 @@ impl Store {
                 }
                 // Detach/rename invalidates SQL names. Rebinding is explicit and fail closed.
                 if parent.is_none() {
-                    self.trino.retain(|_, b| b.resource != resource);
+                    let affected: Vec<_> = self
+                        .trino
+                        .iter()
+                        .filter(|(_, b)| {
+                            b.resource == resource
+                                || self.ancestors(&b.resource).contains(&resource)
+                        })
+                        .map(|(name, _)| name.clone())
+                        .collect();
+                    self.trino.retain(|name, _| !affected.contains(name));
                 }
                 self.parents
                     .insert(resource.key(), (resource.clone(), parent));
@@ -483,6 +493,49 @@ pub fn validate_schema() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn namespace_detach_removes_descendant_sql_bindings_and_inherited_access() -> Result<()> {
+        let mut s = Store::default();
+        let parent = Resource::new("Namespace", "parent");
+        let child = Resource::new("Namespace", "child");
+        let table = Resource::new("Table", "table");
+        for (resource, parent, owner) in [
+            (parent.clone(), None, Some("alice".into())),
+            (child.clone(), Some(parent.clone()), None),
+            (table.clone(), Some(child.clone()), None),
+        ] {
+            s.mutate(Mutation::Put {
+                resource,
+                parent,
+                owner,
+            })?;
+        }
+        s.mutate(Mutation::BindTrino {
+            name: vec!["catalog".into(), "child".into(), "table".into()],
+            binding: TrinoBinding {
+                resource: table.clone(),
+                region_column: None,
+                sensitive_column: None,
+            },
+        })?;
+        let check = Check {
+            deny: false,
+            principal: "alice".into(),
+            groups: vec![],
+            action: "read_data".into(),
+            resource: table,
+        };
+        assert!(s.decide(&check)?.allowed);
+        s.mutate(Mutation::Put {
+            resource: child,
+            parent: None,
+            owner: None,
+        })?;
+        assert!(!s.decide(&check)?.allowed);
+        assert!(s.trino.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn durable_bindings_detach_and_exception_grants() -> Result<()> {
         // An existing slice-1 graph remains readable without new fields.

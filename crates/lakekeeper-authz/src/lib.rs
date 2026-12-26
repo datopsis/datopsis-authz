@@ -54,6 +54,7 @@ impl Authorizer for CedarAuthorizer {
     type GenericTableAction = CatalogGenericTableAction;
     type UserAction = CatalogUserAction;
     type RoleAction = CatalogRoleAction;
+    type TagAction = lakekeeper::service::authz::CatalogTagAction;
 
     fn implementation_name() -> &'static str {
         "datopsis-cedar"
@@ -179,7 +180,7 @@ impl Authorizer for CedarAuthorizer {
                         if matches!(action, CatalogUserAction::Read) {
                             "read_self".to_owned()
                         } else {
-                            action.action_descriptor().action_name.to_owned()
+                            action.action_descriptor().action_name.text().to_owned()
                         },
                     )
                 })
@@ -201,11 +202,134 @@ impl Authorizer for CedarAuthorizer {
                 .map(|(role, action)| {
                     (
                         Resource::new("Role", role.id),
-                        action.action_descriptor().action_name.to_owned(),
+                        action.action_descriptor().action_name.text().to_owned(),
                     )
                 })
                 .collect(),
         )
+        .await
+    }
+
+    async fn are_projects_included_in_list_impl(
+        &self,
+        metadata: &RequestMetadata,
+        projects: &[&ArcProjectId],
+    ) -> Result<Vec<AuthorizationDecision>, IsAllowedActionError> {
+        self.check(
+            metadata,
+            None,
+            projects
+                .iter()
+                .map(|p| (Resource::new("Project", p), "include_in_list".into()))
+                .collect(),
+        )
+        .await
+    }
+
+    async fn are_allowed_tag_actions_impl(
+        &self,
+        metadata: &RequestMetadata,
+        for_user: Option<&UserOrRole>,
+        actions: &[(&lakekeeper::service::TagDefinition, Self::TagAction)],
+    ) -> Result<Vec<AuthorizationDecision>, IsAllowedActionError> {
+        self.check(
+            metadata,
+            for_user,
+            actions
+                .iter()
+                .map(|(tag, action)| {
+                    (
+                        Resource::new("Tag", tag.tag_definition_id),
+                        action.action_descriptor().action_name.text().to_owned(),
+                    )
+                })
+                .collect(),
+        )
+        .await
+    }
+
+    // Native Lakekeeper grants are deliberately unsupported: Cedar owns grants.
+    // Audit every refusal and propagate audit/backend failures.
+    async fn are_allowed_grants_impl(
+        &self,
+        metadata: &RequestMetadata,
+        _for_user: Option<&UserOrRole>,
+        _target: &lakekeeper::service::authz::GrantTarget<'_>,
+        checks: &[lakekeeper::service::authz::GrantAuthorityCheck<'_>],
+    ) -> Result<Vec<AuthorizationDecision>, IsAllowedActionError> {
+        self.check_denied(
+            metadata,
+            checks
+                .iter()
+                .map(|_| {
+                    (
+                        Resource::new("Server", self.server_id),
+                        "unsupported_native_grant".into(),
+                    )
+                })
+                .collect(),
+        )
+        .await
+    }
+
+    fn api_role_providers(&self) -> lakekeeper::service::authz::ApiRoleProviders {
+        lakekeeper::service::authz::ApiRoleProviders::LakekeeperOnly
+    }
+
+    async fn create_tag(
+        &self,
+        metadata: &RequestMetadata,
+        id: lakekeeper::service::TagDefinitionId,
+        project: ArcProjectId,
+    ) -> Result<()> {
+        self.put(
+            metadata,
+            Resource::new("Tag", id),
+            Some(Resource::new("Project", project)),
+        )
+        .await
+    }
+
+    async fn delete_tag(
+        &self,
+        _metadata: &RequestMetadata,
+        id: lakekeeper::service::TagDefinitionId,
+    ) -> Result<()> {
+        self.mutate(Mutation::Delete {
+            resource: Resource::new("Tag", id),
+        })
+        .await
+    }
+
+    async fn detach_namespace_parent(
+        &self,
+        _metadata: &RequestMetadata,
+        id: NamespaceId,
+        _parent: NamespaceParent,
+    ) -> Result<()> {
+        self.mutate(Mutation::Put {
+            resource: Resource::new("Namespace", id),
+            parent: None,
+            owner: None,
+        })
+        .await
+    }
+
+    async fn attach_namespace_parent(
+        &self,
+        _metadata: &RequestMetadata,
+        id: NamespaceId,
+        parent: NamespaceParent,
+    ) -> Result<()> {
+        let parent = match parent {
+            NamespaceParent::Warehouse(id) => Resource::new("Warehouse", id),
+            NamespaceParent::Namespace(id) => Resource::new("Namespace", id),
+        };
+        self.mutate(Mutation::Put {
+            resource: Resource::new("Namespace", id),
+            parent: Some(parent),
+            owner: None,
+        })
         .await
     }
 
@@ -223,7 +347,7 @@ impl Authorizer for CedarAuthorizer {
                 .map(|a| {
                     (
                         Resource::new("Server", self.server_id),
-                        a.action_descriptor().action_name.to_owned(),
+                        a.action_descriptor().action_name.text().to_owned(),
                     )
                 })
                 .collect(),
@@ -245,7 +369,7 @@ impl Authorizer for CedarAuthorizer {
                 .map(|(p, a)| {
                     (
                         Resource::new("Project", p),
-                        a.action_descriptor().action_name.to_owned(),
+                        a.action_descriptor().action_name.text().to_owned(),
                     )
                 })
                 .collect(),
@@ -267,7 +391,7 @@ impl Authorizer for CedarAuthorizer {
                 .map(|(w, a)| {
                     (
                         Resource::new("Warehouse", w.warehouse_id),
-                        a.action_descriptor().action_name.to_owned(),
+                        a.action_descriptor().action_name.text().to_owned(),
                     )
                 })
                 .collect(),
@@ -291,7 +415,7 @@ impl Authorizer for CedarAuthorizer {
                 .map(|(n, a)| {
                     (
                         Resource::new("Namespace", n.namespace_id()),
-                        a.action_descriptor().action_name.to_owned(),
+                        a.action_descriptor().action_name.text().to_owned(),
                     )
                 })
                 .collect(),
@@ -323,6 +447,7 @@ impl Authorizer for CedarAuthorizer {
                                     .into()
                                     .action_descriptor()
                                     .action_name
+                                    .text()
                                     .to_owned(),
                             )
                         })
@@ -344,6 +469,7 @@ impl Authorizer for CedarAuthorizer {
                                 .into()
                                 .action_descriptor()
                                 .action_name
+                                .text()
                                 .to_owned(),
                         )
                     })
@@ -394,6 +520,7 @@ impl Authorizer for CedarAuthorizer {
                                     .into()
                                     .action_descriptor()
                                     .action_name
+                                    .text()
                                     .to_owned(),
                             )
                         })
@@ -414,6 +541,7 @@ impl Authorizer for CedarAuthorizer {
                             .into()
                             .action_descriptor()
                             .action_name
+                            .text()
                             .to_owned(),
                     )
                 })
@@ -448,6 +576,7 @@ impl Authorizer for CedarAuthorizer {
                                     .into()
                                     .action_descriptor()
                                     .action_name
+                                    .text()
                                     .to_owned(),
                             )
                         })
@@ -468,6 +597,7 @@ impl Authorizer for CedarAuthorizer {
                             .into()
                             .action_descriptor()
                             .action_name
+                            .text()
                             .to_owned(),
                     )
                 })
@@ -686,7 +816,7 @@ impl Authorizer for CedarAuthorizer {
 
 use authz_core::{Check, Mutation, Resource, Verdict};
 use lakekeeper::service::authz::{
-    AuthorizationBackendUnavailable, AuthorizationCountMismatch, CatalogAction,
+    AuthorizationBackendUnavailable, AuthorizationCountMismatch, EventAction,
 };
 /// Catalog operations after which a table's SQL names must no longer resolve to it.
 fn invalidates_sql_names(action: &CatalogTableAction) -> bool {
@@ -988,6 +1118,206 @@ async fn permission_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_id<T: serde::de::DeserializeOwned>(value: &str) -> T {
+        serde_json::from_value(serde_json::json!(value)).unwrap()
+    }
+    async fn fixture(
+        status: axum::http::StatusCode,
+    ) -> (CedarAuthorizer, tokio::task::JoinHandle<()>) {
+        use axum::{Json, routing::post};
+        let app = Router::new()
+            .route(
+                "/decide",
+                post(move |Json(checks): Json<Vec<Check>>| async move {
+                    let mut store = authz_core::Store::default();
+                    store
+                        .mutate(Mutation::Put {
+                            resource: Resource::new("Project", "project"),
+                            parent: None,
+                            owner: Some("oidc~owner".into()),
+                        })
+                        .unwrap();
+                    store
+                        .mutate(Mutation::Put {
+                            resource: Resource::new("Tag", "00000000-0000-0000-0000-000000000002"),
+                            parent: Some(Resource::new("Project", "project")),
+                            owner: None,
+                        })
+                        .unwrap();
+                    (
+                        status,
+                        Json(
+                            checks
+                                .iter()
+                                .map(|c| store.decide(c).unwrap())
+                                .collect::<Vec<_>>(),
+                        ),
+                    )
+                }),
+            )
+            .route("/mutate", post(move || async move { status }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (
+            CedarAuthorizer {
+                server_id: test_id("00000000-0000-0000-0000-000000000001"),
+                client: reqwest::Client::new(),
+                endpoint,
+                key: "test".into(),
+                bootstrap_principal: "oidc~owner".into(),
+            },
+            task,
+        )
+    }
+
+    #[tokio::test]
+    async fn native_grant_vocabulary_and_maintenance_defaults_are_closed() {
+        use lakekeeper::service::authz::ResourceType;
+        let (a, task) = fixture(axum::http::StatusCode::OK).await;
+        assert!(a.grants().is_none());
+        assert!(a.read_only_post_paths().is_empty());
+        assert!(matches!(
+            a.api_role_providers(),
+            lakekeeper::service::authz::ApiRoleProviders::LakekeeperOnly
+        ));
+        for kind in [
+            ResourceType::Server,
+            ResourceType::Project,
+            ResourceType::Warehouse,
+            ResourceType::Namespace,
+            ResourceType::Table,
+            ResourceType::View,
+            ResourceType::GenericTable,
+            ResourceType::Tag,
+        ] {
+            assert!(a.grantable_privileges(kind).is_empty());
+            assert!(a.bootstrap_grants(kind).is_empty());
+            for name in ["owner", "read", "", "unknown"] {
+                assert!(!a.is_grantable_privilege(kind, name));
+                assert!(a.validate_grant_privilege(kind, name).is_err());
+            }
+        }
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn new_lifecycle_hooks_propagate_permit_deny_and_backend_error() {
+        for status in [
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::FORBIDDEN,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let (a, task) = fixture(status).await;
+            let m = RequestMetadata::test_user(test_id("oidc~owner"));
+            let id = "00000000-0000-0000-0000-000000000002";
+            let project: ArcProjectId = std::sync::Arc::new(test_id("project"));
+            assert_eq!(
+                a.create_tag(&m, test_id(id), project).await.is_ok(),
+                status.is_success()
+            );
+            assert_eq!(
+                a.delete_tag(&m, test_id(id)).await.is_ok(),
+                status.is_success()
+            );
+            let parent = NamespaceParent::Namespace(test_id(id));
+            assert_eq!(
+                a.detach_namespace_parent(&m, test_id(id), parent)
+                    .await
+                    .is_ok(),
+                status.is_success()
+            );
+            let parent = NamespaceParent::Namespace(test_id(id));
+            assert_eq!(
+                a.attach_namespace_parent(&m, test_id(id), parent)
+                    .await
+                    .is_ok(),
+                status.is_success()
+            );
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn tag_and_project_decisions_use_cedar_and_fail_closed() {
+        for status in [
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let (a, task) = fixture(status).await;
+            let tag = lakekeeper::service::TagDefinition {
+                tag_definition_id: test_id("00000000-0000-0000-0000-000000000002"),
+                project_id: test_id("project"),
+                name: "pii".into(),
+                description: None,
+                scope: vec![],
+                value_kind: lakekeeper::service::TagValueKind::Marker,
+                created_at: test_id("2026-12-25T00:00:00Z"),
+                updated_at: None,
+            };
+            let project: ArcProjectId = std::sync::Arc::new(test_id("project"));
+            for (user, allowed) in [("oidc~owner", true), ("oidc~stranger", false)] {
+                let m = RequestMetadata::test_user(test_id(user));
+                let result = a
+                    .are_allowed_tag_actions_impl(
+                        &m,
+                        None,
+                        &[(&tag, lakekeeper::service::authz::CatalogTagAction::Read)],
+                    )
+                    .await;
+                if status.is_success() {
+                    assert_eq!(result.unwrap()[0].allowed, allowed);
+                } else {
+                    assert!(result.is_err());
+                }
+                let result = a.are_projects_included_in_list_impl(&m, &[&project]).await;
+                if status.is_success() {
+                    assert_eq!(result.unwrap()[0].allowed, allowed);
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+            task.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn project_listing_and_native_grants_fail_closed() {
+        for status in [
+            axum::http::StatusCode::OK,
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            let (a, task) = fixture(status).await;
+            let m = RequestMetadata::test_user(test_id("oidc~owner"));
+            let project: ArcProjectId = std::sync::Arc::new(test_id("project"));
+            let result = a.are_projects_included_in_list_impl(&m, &[&project]).await;
+            if status.is_success() {
+                assert!(result.unwrap()[0].allowed);
+            } else {
+                assert!(result.is_err());
+            }
+            let checks = [lakekeeper::service::authz::GrantAuthorityCheck::grantable(
+                "owner",
+            )];
+            let result = a
+                .are_allowed_grants_impl(
+                    &m,
+                    None,
+                    &lakekeeper::service::authz::GrantTarget::Server,
+                    &checks,
+                )
+                .await;
+            if status.is_success() {
+                assert!(!result.unwrap()[0].allowed);
+            } else {
+                assert!(result.is_err());
+            }
+            task.abort();
+        }
+    }
+
     #[test]
     fn o3_bootstrap_principal_is_required_and_explicit() {
         for bad in [

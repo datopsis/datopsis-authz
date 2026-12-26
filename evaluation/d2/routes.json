@@ -1,5 +1,5 @@
 {
-  "lakekeeper_commit": "a8e013b30e99e5a184486fe166c3ffb3781a7c36",
+  "lakekeeper_commit": "b347211addeb40ff50755776f79ab45e48bc8210",
   "issuance_routes": [
     {"method":"GET", "path":"/catalog/v1/config", "kind":"config"},
     {"method":"GET", "path":"/catalog/v1/{warehouse}/namespaces/ns/tables/table", "kind":"load"},

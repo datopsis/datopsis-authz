@@ -16,12 +16,12 @@ class NativeToolchain(unittest.TestCase):
     def test_both_native_architectures_use_the_existing_reviewed_archive(self):
         lock = json.loads((ROOT / 'artifacts/images.lock.json').read_text())
         for arch, machine in [('amd64', 'x86_64'), ('arm64', 'aarch64')]:
-            self.assertEqual(native.select(lock, arch, machine, '1.94.1'),
+            self.assertEqual(native.select(lock, arch, machine, '1.95.0'),
                              lock['architectures'][arch]['downloads']['rust'])
 
     def test_wrong_architecture_version_or_missing_checksum_never_selects_an_input(self):
         lock = json.loads((ROOT / 'artifacts/images.lock.json').read_text())
-        for arch, machine, version in [('arm64', 'x86_64', '1.94.1'),
+        for arch, machine, version in [('arm64', 'x86_64', '1.95.0'),
                                        ('amd64', 'x86_64', 'stable'),
                                        ('amd64', 'x86_64', '1.94.0')]:
             with self.assertRaises(ValueError):
@@ -29,4 +29,4 @@ class NativeToolchain(unittest.TestCase):
         changed = copy.deepcopy(lock)
         changed['architectures']['arm64']['downloads']['rust']['sha256'] = ''
         with self.assertRaises(ValueError):
-            native.select(changed, 'arm64', 'aarch64', '1.94.1')
+            native.select(changed, 'arm64', 'aarch64', '1.95.0')

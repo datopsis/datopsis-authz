@@ -2,6 +2,7 @@
 name = "lakekeeper-authz"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 [dependencies]
 anyhow.workspace = true
@@ -12,3 +13,6 @@ lakekeeper.workspace = true
 authz-core = { path = "../authz-core" }
 async-trait = "0.1"
 serde.workspace = true
+[dev-dependencies]
+tokio.workspace = true
+lakekeeper = { workspace = true, features = ["test-utils"] }

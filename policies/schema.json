@@ -143,6 +143,16 @@
           "type": "Record",
           "attributes": {}
         }
+      },
+      "Tag": {
+        "memberOfTypes": [
+          "Server",
+          "Project"
+        ],
+        "shape": {
+          "type": "Record",
+          "attributes": {}
+        }
       }
     },
     "actions": {
@@ -160,7 +170,8 @@
             "View",
             "Role",
             "GenericTable",
-            "User"
+            "User",
+            "Tag"
           ],
           "context": {
             "type": "Record",

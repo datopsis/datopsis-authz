@@ -6,7 +6,7 @@ binary. Trino enforcement shares serve; Sail gateway uses one isolated engine/ca
 share permissions. Per-user/per-session identity is a later slice. Slice 4a builds hardened source images.
 
 Pin external repositories by full commit; do not modify them. Lakekeeper source:
-a8e013b30e99e5a184486fe166c3ffb3781a7c36. Acceptance harness:
+b347211addeb40ff50755776f79ab45e48bc8210 (owner-approved 0.15.3 upgrade 2026-12-25). Acceptance harness:
 e8379a528bf413c05aad49e56bc8cd507b5e077a. Rauthy:
 52c3fec20beca1975467a9c955730082cef8bf46 (coordinator-approved unmerged PR #3 test pin).
 
@@ -45,3 +45,5 @@ logs/artifacts instead of reproducing them locally. Do not rerun unchanged
 expensive checks. Use at most one gh pr checks --watch and stop your servers,
 watchers and background jobs at the end of each step. Keep security gates,
 both architectures and the exact required check names unchanged.
+
+Coordinator approved Rust MSRV 1.95 and pinned Rust 1.95.0 for Lakekeeper 0.15.3; preserve checksum verification and native gates.

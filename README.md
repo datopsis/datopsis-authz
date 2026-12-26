@@ -41,7 +41,7 @@ append-only audits commit before responses. Database/audit failures return 503.
 
 ## Development
 
-Use Rust 1.94.1, `protobuf-compiler`, `pkg-config`, `libssl-dev` and Python 3.
+Use Rust 1.95.0, `protobuf-compiler`, `pkg-config`, `libssl-dev` and Python 3.
 Under the owner's CI-first policy, local checks are limited to lightweight work:
 
 
@@ -99,7 +99,7 @@ service credentials. Keep serve isolated from catalog clients.
 
 The `authz` image runs the single platform binary with an explicit role.
 The `lakekeeper-authz` image compiles our Cedar adapter into unmodified Lakekeeper
-0.13.9. Both use locked UBI 9 source builds, Micro runtimes, UID 10001, verified
+0.15.3. Both use locked UBI 9 source builds, Micro runtimes, UID 10001, verified
 TLS, cargo-auditable inventories and blocking image/RustSec gates.
 See [image configuration, runtime controls and admission](docs/IMAGES.md).
 Known quick-xml findings still block release; neither image is security-qualified.

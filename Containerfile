@@ -27,7 +27,7 @@ COPY crates/ crates/
 COPY policies/ policies/
 COPY migrations/ migrations/
 RUN python3 -c 'import hashlib,json; assert hashlib.sha256(open("Cargo.lock","rb").read()).hexdigest() == json.load(open("/image-input-lock.json"))["cargo_lock_sha256"]' \
-    && rustc --version | grep -F 'rustc 1.94.1 ' \
+    && rustc --version | grep -F 'rustc 1.95.0 ' \
     && sha256sum Cargo.lock > /cargo-lock.sha256 \
     && cargo fetch --locked
 FROM acquire AS checked
@@ -61,7 +61,7 @@ LABEL org.opencontainers.image.source="https://github.com/datopsis/datopsis-auth
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       io.datopsis.artifact-lock.sha256="${LOCK_SHA256}" \
-      io.datopsis.lakekeeper.source="a8e013b30e99e5a184486fe166c3ffb3781a7c36"
+      io.datopsis.lakekeeper.source="b347211addeb40ff50755776f79ab45e48bc8210"
 COPY --from=runtime-root /runtime/ /
 ENV LANG=C.UTF-8 TZ=UTC
 USER 10001:0

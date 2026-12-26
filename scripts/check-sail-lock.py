@@ -11,7 +11,9 @@ from pathlib import Path
 # D2 coordinator approval 2026-11-30: authz-serve adds only existing base64
 # 0.22.1 and sha2 0.10.9 edges; all package identities/checksums unchanged.
 # Approved Parquet/Arrow patch 2026-11-30: exactly seven 58.4.1 -> 58.4.2 identities.
-BASE = "5c156710c5d29b5616e08fa8722d027a8d9ca1000c93746e405fbf4d6022f3ad"
+# Owner-approved 2026-12-25 Lakekeeper 0.15.3 upgrade; coordinator-approved
+# Rust 1.95 / upstream SQLx fork. Complete records: docs/evals/lakekeeper-0153-lock-changes.json.
+BASE = "bb0b3a9ca6d9d93d13a40c990a5d8ae0e470ef3e9c631b5e0938882539057713"
 lock = tomllib.loads(Path('Cargo.lock').read_text())
 actual = hashlib.sha256(json.dumps(lock,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 assert actual == BASE, 'Additional Cargo.lock changes need coordinator approval'

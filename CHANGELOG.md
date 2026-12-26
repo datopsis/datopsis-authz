@@ -87,3 +87,11 @@
 - Record native amd64/arm64 results: five acceptance cases pass, with strict
   membership-revocation and restart/recovery failures retained as spike findings.
 - Preserve sanitized run evidence, input provenance and runtime-library hashes.
+
+## Lakekeeper 0.15.3 adapter (owner approved 2026-12-25)
+
+- Pin upstream Lakekeeper and SQLx fork by full commits; retain upstream Azure revision.
+- Raise the blocking MSRV to 1.95 and native toolchain to checksum-pinned Rust 1.95.0.
+- Add Cedar tag checks/lifecycle and project filtering; update namespace hierarchy on moves.
+- Deny and audit native grant authority; keep Cedar as the effective permission store.
+- Record all lock changes and trait additions in docs/evals/lakekeeper-0153-review.md.
