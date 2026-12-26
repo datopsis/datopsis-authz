@@ -1,0 +1,44 @@
+name: Repository basics
+# Provides the `lint` and `test` checks that the "Protect main" ruleset requires
+# for every PR, including docs-only ones. When the MVP CI (ci.yml) lands it adds
+# its own `lint` and `test` jobs; both workflows must then pass.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: LF line endings
+        run: python3 scripts/check-lf.py
+      - name: Workflow YAML parses
+        run: |
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.2
+          python3 -c 'import yaml,pathlib; [yaml.safe_load(p.read_text()) for p in pathlib.Path(".github/workflows").glob("*.yml")]'
+      - name: SVG diagrams are well-formed XML
+        run: python3 -c 'import pathlib,xml.etree.ElementTree as E; [E.parse(p) for p in pathlib.Path("docs").rglob("*.svg")]'
+      - name: Hook scripts
+        run: |
+          bash -n .githooks/check-attribution .githooks/commit-msg .githooks/pre-push
+          shellcheck .githooks/check-attribution .githooks/commit-msg .githooks/pre-push
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -p 'test_check_attribution.py' -v
