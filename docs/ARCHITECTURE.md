@@ -15,14 +15,13 @@ the unchanged upstream API and metrics stay loopback-only.
 
 ![As built](diagrams/authz-architecture.svg)
 
-Lakekeeper at `a8e013b30e99e5a184486fe166c3ffb3781a7c36` verifies tokens before
+Lakekeeper at `b347211addeb40ff50755776f79ab45e48bc8210` verifies tokens before
 calling the adapter. Decisions use its authenticated principal; JWT group claims
 are discarded. Serve reads Rauthy's authoritative User API using Users/read only,
 verified TLS, redirects disabled, a 2-second timeout and a 250 ms bounded cache.
 No per-principal opt-in or epoch/claim fallback exists. The fixture's Rauthy image
-is pinned at `52c3fec20beca1975467a9c955730082cef8bf46`. This coordinator-approved
-[unmerged Rauthy PR #3](https://github.com/datopsis/rauthy-ubi/pull/3) test pin
-verifies FIDO serial 303. Its SvelteKit gate remains RED pending an owner decision;
+is pinned at `f101a6264cff9160b53bdb414017ce98abc1ea0f`. This coordinator-approved
+main test pin verifies FIDO serial 312 with full JWT/x5c and fresh CRL verification. Its SvelteKit gate remains RED pending an owner decision;
 building it for acceptance does not waive that gate. Normal tokens live 900s.
 Explicitly configured machine subjects can receive direct grants when the User
 API returns 404, but never group grants; all other missing users fail closed.

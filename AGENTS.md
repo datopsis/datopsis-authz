@@ -8,7 +8,7 @@ share permissions. Per-user/per-session identity is a later slice. Slice 4a buil
 Pin external repositories by full commit; do not modify them. Lakekeeper source:
 b347211addeb40ff50755776f79ab45e48bc8210 (owner-approved 0.15.3 upgrade 2026-12-25). Acceptance harness:
 e8379a528bf413c05aad49e56bc8cd507b5e077a. Rauthy:
-52c3fec20beca1975467a9c955730082cef8bf46 (coordinator-approved unmerged PR #3 test pin).
+f101a6264cff9160b53bdb414017ce98abc1ea0f (coordinator-approved main pin, FIDO serial 312, 2026-12-26).
 
 Trino image: 9343071e44fc58e4848c6e6b66ae1403a394d17f (coordinator-approved
 unmerged PR #8 test pin; Iceberg JAR CVE gate remains RED; OPA opt-in).

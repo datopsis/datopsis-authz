@@ -129,3 +129,57 @@ of the exact originally pinned bytes (still fully verified); an approved upstrea
 Lakekeeper/Azure fix for quick-xml's ^0.40 constraint. No upstream posts made.
 
 Follow-up validation: workspace cargo check --locked PASS after serde_json 1.0.157; 38 Python tests, YAML, LF, whitespace and lock baseline PASS. GitHub cache metadata lists no FIDO feed cache in this repository. No local scanners or runtime checks run.
+
+## Final follow-up evidence: 51885828970
+
+Tested PR head: `781dd55b285a49646be172cbdfd1238583566584`.
+[Actions run](https://github.com/datopsis/datopsis-authz/actions/runs/51885828970).
+This report update is retained locally and in the PR description; no further push
+or rerun of unchanged checks is requested.
+
+- FIDO metadata: FAIL, live feed SHA-256 mismatch at the same pinned endpoint.
+- lint: FAIL at source-runtime RustSec only. Earlier LF, rustfmt, lock baseline,
+  38 Python tests and YAML safe_load steps PASS.
+- Source-runtime audit artifact: only quick-xml 0.40.1 remains blocking,
+  RUSTSEC-2026-0194 and RUSTSEC-2026-0195 (patched >=0.41.0).
+  serde_json 1.0.157 has no reported advisory; its three prior blockers are gone.
+- Report-only: chrono 0.4.45 / RUSTSEC-2026-0543 (no patch); libsqlite3-sys
+  0.37.0 / RUSTSEC-2026-0459 and paste 1.0.15 / RUSTSEC-2024-0436
+  (build/unselected). Yank warnings: serde, serde_core, serde_derive 1.0.229.
+  pin-project-lite 0.2.17 is absent; no pin-project-lite yank warning.
+- RustSec advisory tracking: FAIL, missing complete native image evidence.
+- Aggregate test: FAIL, FIDO failed and native jobs were skipped.
+- amd64: BLOCKED / native job not run.
+- arm64: BLOCKED / native job not run.
+
+For **each architecture**, C1–C8, S1/S2/S3, slice 1–4 regressions, 4c adversarial,
+D2 gateway and adversarial (#15/#16), D09 broker and unreserved-path runtime tests
+are NOT VERIFIED. Runtime unit execution is NOT VERIFIED. Hardened image builds,
+authz image gate, lakekeeper-authz image gate and shipped RustSec results are
+NOT VERIFIED. Source-runtime RustSec is not a substitute for shipped-image results.
+
+Both coordinator blockers remain: verified pinned FIDO bytes or an approved
+fixture refresh; and an approved upstream Lakekeeper/Azure fix admitting patched
+quick-xml. No external source changes, gate exemptions, upstream posts, merges,
+or unchanged-check reruns were made.
+
+## Coordinator-approved FIDO refresh (2026-12-26)
+
+The earlier blocked-run reports above remain historical evidence. Coordinator
+identified the executable fixture pin as serial 304 and approved Rauthy main
+`f101a6264cff9160b53bdb414017ce98abc1ea0f` to refresh it to serial 312.
+Both upstream architecture locks name SHA-256
+`afc95fe9b0509c8c4b6cd235a44a2b40fcde4e6c7272f6c9048f79adb4796cb5`
+and nextUpdate 2027-01-01. These are upstream lock metadata, not a claim of local
+feed verification; artifact acquisition remains CI-only.
+
+The existing Actions workflow already implements the approved cache pattern:
+key from the locked digest (both architecture digests must match), restore only
+raw bytes, always invoke the pinned full verifier (JWT/x5c, root path, freshness
+and fresh CRLs), and save only after successful verification. Native jobs restore
+the same key and verify again. No workflow change or feed bytes are needed.
+Current Rauthy documentation pins are aligned; historical evidence is retained.
+The pending report update and fixture refresh are committed together for one push.
+No test assertions change. Quick-xml stays honestly RED without patch/exemption;
+its expected failure does not authorize skipping the native runtime qualification.
+New native results are pending Actions for the refreshed fixture.

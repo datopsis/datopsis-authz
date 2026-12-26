@@ -5,9 +5,9 @@ Apache-2.0 catalog authorization service, catalog slice 1, Trino slice 2 and Sai
 open as evidence. Native C1–C8 and dependency-gate results are recorded in the PR;
 unverified work is not an acceptance pass.
 
-The fixture pins coordinator-approved Rauthy PR #3 at
-`52c3fec20beca1975467a9c955730082cef8bf46` (verified FIDO serial 303).
-That PR adds a hash-keyed FIDO cache and is unmerged. Its known SvelteKit
+The fixture pins coordinator-approved Rauthy main at
+`f101a6264cff9160b53bdb414017ce98abc1ea0f` (FIDO serial 312).
+It retains the hash-keyed FIDO cache and full JWT/x5c plus fresh CRL verification on every use. Its known SvelteKit
 vulnerability gate remains RED pending an owner decision. This test pin does not claim image security qualification.
 The runtime dependency gate also blocks on Lakekeeper's Azure/quick-xml path.
 Owner decision 2026-11-18: "upstream Lakekeeper, Azure path, no fix yet; upstream proposal in progress".
