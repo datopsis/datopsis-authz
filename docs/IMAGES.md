@@ -19,9 +19,9 @@ private files. Missing/unsafe configuration fails closed; it starts no listener.
 PR Actions for acquisition, image builds, scans, runtime checks and native CPU
 validation. `artifacts/images.lock.json` records each architecture's builder and
 Micro image digests, full build/runtime RPM closure by NEVRA and SHA-256, Rust
-1.94.1 archive, protoc 30.2 and cargo-auditable 0.7.8 native tool archive checksums, and Cargo.lock's
+1.95.0 archive, protoc 30.2 and cargo-auditable 0.7.8 native tool archive checksums, and Cargo.lock's
 hash. RPM snapshots are copied from datopsis/rauthy-ubi commit
-4d196b87639e410a01ca5dab353826ae13ee445c; they are explicit reviewed inputs,
+f101a6264cff9160b53bdb414017ce98abc1ea0f; they are explicit reviewed inputs,
 not a resolver run during builds. The full builder closure is conservative; only
 the runtime closure reaches the final image. Installation checks bytes, exact
 NEVRAs and Red Hat signatures, with network disabled. Cargo acquisition precedes
@@ -49,10 +49,10 @@ the already-locked SQLx core/Postgres crates; catalog build inputs are unchanged
 An early binary inventory assertion requires both sqlx-sqlite and libsqlite3-sys
 to be absent from authz; no RustSec finding is suppressed or reclassified.
 
-Lakekeeper source matches lakekeeper-ubi: 0.13.9 at
-`a8e013b30e99e5a184486fe166c3ffb3781a7c36`. Our workspace carries upstream's
+Lakekeeper source is pinned to 0.15.3 at
+`b347211addeb40ff50755776f79ab45e48bc8210`. Our workspace carries upstream's
 SQLx cancellation fix pinned by commit, not its mutable tag. See the complete
-[dependency/interface review](evals/slice-4a-lock-review.md).
+[dependency/interface review](evals/lakekeeper-0153-review.md).
 
 CI checks both `org.opencontainers.image.revision` against the checked-out PR
 head and `io.datopsis.artifact-lock.sha256` against images.lock.json. It records

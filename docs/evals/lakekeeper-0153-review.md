@@ -243,3 +243,82 @@ non-shipped identities, empty warnings and missing evidence. Existing tests are
 unchanged. 40 Python tests, YAML safe_load, LF, whitespace and lock checks PASS.
 Per-image/per-architecture yank results remain pending native CI; no pass is
 claimed from source lock inspection alone.
+
+## Completed native qualification: run 51909681154
+
+Tested head `1d3821bc1c8941d8445c2d47145e7be052a73fd4`.
+[Actions run](https://github.com/datopsis/datopsis-authz/actions/runs/51909681154).
+Image build-hardening.json revision fields match this exact head on both arches.
+The results below supersede pending/not-run statements from earlier attempts.
+This report update is local and retained in the PR description without another
+push/rerun of unchanged expensive checks.
+
+Results are identical on native **amd64** and native **arm64**:
+
+- FIDO serial312 verification PASS; checksum-pinned Rust1.95 and provenance PASS.
+- C1–C8 PASS, S1 20 result entries PASS. C3 keeps the documented direct-claim
+  adaptation, with C3-direct-claims.json evidence.
+- S2 harness PASS (16 result entries); S3 PASS (22 cases).
+- Slice1–4 functional regressions and all configured TLS/loader/schema checks PASS.
+- Release workspace unit tests PASS: authz-core12, authz-serve43,
+  lakekeeper-authz6 (all new adapter tests included).
+- Native serve contracts PASS (43); adversarial core8 and serve30 PASS.
+- 4c shipped serve, image filesystem/configuration and runtime harness steps PASS;
+  runtime artifact has 11 PASS cases.
+- D2 gateway/contracts and adversarial tests PASS in the existing native unit and
+  shipped-serve harnesses. No assertion modified to obtain these results.
+- D09 broker contracts PASS (5 cases in d09/contracts.json), including expiry,
+  outage, team, revocation, dependency/path and no-disclosure checks.
+- Unreserved-path tests PASS in native units and shipped gateway checks.
+- Both hardened images build and hardening assertions PASS.
+- **authz yanked_check PASS**, blocking_shipped_yanked empty.
+- **lakekeeper-authz yanked_check PASS**, blocking_shipped_yanked empty.
+  Both images' embedded inventories select serde/core/derive1.0.230 and
+  pin-project-lite0.2.19. No yanked0.229 or pin-project-lite0.2.17 ships.
+- authz shipped RustSec advisories PASS (blocking_shipped empty).
+- lakekeeper-authz shipped RustSec FAIL: libsqlite3-sys0.37.0
+  RUSTSEC-2026-0459 (patched>=0.39.0), quick-xml0.40.1
+  RUSTSEC-2026-0194/-0195 (patched>=0.41.0). The inventory includes SQLite as
+  runtime despite the source normal-edge report previously classifying it as
+  build/unselected; the shipped inventory gate correctly blocks it.
+- **Both image UBI gates FAIL** with complete scanner/repository evidence,
+  no execution errors: glibc/glibc-common/glibc-minimal-langpack2.34-290.el9_9
+  (CVE-2026-136270, CVE-2026-146838; UBI fix2.34-290.el9_9.3 available) and
+  openssl-libs1:3.5.9-1.el9_9 (CVE-2026-107494, CVE-2026-124709;
+  UBI fix1:3.5.10-1.el9_9 available).
+
+Lint remains expected RED on quick-xml; RustSec tracking PASS; aggregate test
+FAIL because native security gates fail. The required fully-green authz image
+security gate is NOT achieved. No release/merge qualification claimed.
+
+No listed runtime suite is still missing evidence. Remaining work is security
+remediation/approval of the UBI RPM snapshot and lakekeeper-authz SQLite finding,
+plus the known upstream Azure quick-xml constraint and architecture diagram
+follow-up. Cross-version/per-user identity and production qualification beyond
+these configured harnesses were not tested. No scanners, builds or containers
+run locally; no exemptions, upstream posts, merges or unchanged-job reruns.
+
+## Coordinator-approved UBI RPM snapshot refresh
+
+Followed the existing docs/IMAGES.md procedure: copy the explicit architecture
+RPM snapshots from rauthy-ubi, now at the already-approved full commit
+`f101a6264cff9160b53bdb414017ce98abc1ea0f`. Runtime closure: four updated
+records per architecture (glibc, glibc-common, glibc-minimal-langpack and
+openssl-libs). Build closure: 32 updated records on amd64 and 31 on arm64,
+including coherent glibc headers/devel and OpenSSL tools/devel versions.
+No package names are added or removed; base image digests, tool archives,
+Cargo.lock, policies, tests and security gates are unchanged.
+
+Runtime glibc moves 2.34-290.el9_9 → 2.34-290.el9_9.3, OpenSSL moves
+1:3.5.9-1.el9_9 → 1:3.5.10-1.el9_9. Complete before/after identities, URLs,
+sizes and SHA-256 values for all 71 changed closure records are retained in
+`lakekeeper-0153-rpm-changes.json`. Local checks compare both closures exactly
+to upstream pinned lock metadata, validate architecture, official UBI URL,
+positive size and full hash. Actual downloaded-byte hashes, exact NEVRAs and
+Red Hat signatures remain mandatory in existing native Actions acquisition/build
+steps. No artifact downloads, resolver execution, image builds or scans run
+locally. Current-head security-gate results remain pending; historical results
+above do not qualify the refreshed images. The pending native evidence report
+edit is committed in the same push as this lock-only refresh.
+
+RPM refresh local checks: 40 Python tests and 12 S1 fixture unit checks PASS; YAML safe_load, LF, whitespace and canonical/raw Cargo.lock validators PASS. No existing test file or assertion changed.
