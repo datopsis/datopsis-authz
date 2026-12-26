@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="860" viewBox="0 0 1200 860" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="860" fill="#ffffff"/>
+  <text x="40" y="44" font-size="24" font-weight="700" fill="#0f172a">Proposed platform: identity and authorization layers</text>
+  <text x="40" y="70" font-size="14" fill="#475569">Identity is bought (Rauthy). Authorization is our product: one Rust program with roles, one decision point, adapters per engine.</text>
+
+  <text x="40" y="112" font-size="13" font-weight="700" fill="#64748b">CALLERS</text>
+  <rect x="40" y="122" width="350" height="60" rx="10" fill="#f1f5f9" stroke="#334155"/>
+  <text x="215" y="148" font-size="15" font-weight="700" text-anchor="middle" fill="#0f172a">People</text>
+  <text x="215" y="168" font-size="12" text-anchor="middle" fill="#475569">SQL clients, notebooks, admin console</text>
+  <rect x="420" y="122" width="350" height="60" rx="10" fill="#f1f5f9" stroke="#334155"/>
+  <text x="595" y="148" font-size="15" font-weight="700" text-anchor="middle" fill="#0f172a">Workloads and AI agents</text>
+  <text x="595" y="168" font-size="12" text-anchor="middle" fill="#475569">jobs, services, MCP clients</text>
+  <rect x="800" y="122" width="360" height="60" rx="10" fill="#f1f5f9" stroke="#334155"/>
+  <text x="980" y="148" font-size="15" font-weight="700" text-anchor="middle" fill="#0f172a">Policy administrators</text>
+  <text x="980" y="168" font-size="12" text-anchor="middle" fill="#475569">use the Admin API below (CLI, API, MCP)</text>
+
+  <text x="40" y="222" font-size="13" font-weight="700" fill="#0369a1">IDENTITY (authentication)</text>
+  <rect x="40" y="232" width="730" height="90" rx="10" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+  <text x="60" y="260" font-size="16" font-weight="700" fill="#075985">Rauthy identity provider  (OpenID Connect; 2+ instances in production)</text>
+  <text x="60" y="284" font-size="13" fill="#0c4a6e">Users, passkeys/MFA, groups, service clients  →  signed tokens (JWT, ~15 min)</text>
+  <text x="60" y="304" font-size="13" fill="#0c4a6e">Platform talks only standard OIDC: any IdP that passes our tests can replace it (Keycloak tested)</text>
+
+  <rect x="800" y="232" width="360" height="90" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
+  <text x="980" y="260" font-size="15" font-weight="700" text-anchor="middle" fill="#5b21b6">token-broker role</text>
+  <text x="980" y="282" font-size="12" text-anchor="middle" fill="#4c1d95">swaps a caller's token for a narrow,</text>
+  <text x="980" y="300" font-size="12" text-anchor="middle" fill="#4c1d95">short-lived workload token (bound to client)</text>
+
+  <text x="40" y="362" font-size="13" font-weight="700" fill="#7c3aed">AUTHORIZATION PLATFORM (our product)</text>
+  <rect x="40" y="372" width="1120" height="270" rx="12" fill="#faf5ff" stroke="#7c3aed" stroke-width="2"/>
+
+  <rect x="60" y="392" width="520" height="110" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text x="80" y="418" font-size="15" font-weight="700" fill="#5b21b6">serve role: decision point</text>
+  <text x="80" y="440" font-size="13" fill="#4c1d95">• Cedar policy engine (allow / deny, row filters, column masks)</text>
+  <text x="80" y="460" font-size="13" fill="#4c1d95">• Live group check against the IdP, fails closed</text>
+  <text x="80" y="480" font-size="13" fill="#4c1d95">• Admin API for policies and grants (policy role / CLI)</text>
+
+  <rect x="600" y="392" width="260" height="110" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text x="730" y="418" font-size="15" font-weight="700" text-anchor="middle" fill="#5b21b6">Policy and grant store</text>
+  <text x="730" y="442" font-size="13" text-anchor="middle" fill="#4c1d95">PostgreSQL: policies,</text>
+  <text x="730" y="462" font-size="13" text-anchor="middle" fill="#4c1d95">grants, relationships,</text>
+  <text x="730" y="482" font-size="13" text-anchor="middle" fill="#4c1d95">versioned changes</text>
+
+  <rect x="880" y="392" width="260" height="110" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text x="1010" y="418" font-size="15" font-weight="700" text-anchor="middle" fill="#5b21b6">Audit log</text>
+  <text x="1010" y="442" font-size="13" text-anchor="middle" fill="#4c1d95">every allow and deny,</text>
+  <text x="1010" y="462" font-size="13" text-anchor="middle" fill="#4c1d95">who, what, which rule,</text>
+  <text x="1010" y="482" font-size="13" text-anchor="middle" fill="#4c1d95">durable, append-only</text>
+
+  <text x="60" y="530" font-size="13" font-weight="700" fill="#5b21b6">Enforcement adapters (one per engine; all ask the same decision point)</text>
+  <rect x="60" y="542" width="255" height="82" rx="10" fill="#ffffff" stroke="#7c3aed"/>
+  <text x="187" y="566" font-size="14" font-weight="700" text-anchor="middle" fill="#5b21b6">Lakekeeper adapter</text>
+  <text x="187" y="588" font-size="12" text-anchor="middle" fill="#4c1d95">catalog permissions</text>
+  <text x="187" y="606" font-size="12" text-anchor="middle" fill="#4c1d95">(Lakekeeper authorizer)</text>
+  <rect x="330" y="542" width="255" height="82" rx="10" fill="#ffffff" stroke="#7c3aed"/>
+  <text x="457" y="566" font-size="14" font-weight="700" text-anchor="middle" fill="#5b21b6">Trino endpoint</text>
+  <text x="457" y="588" font-size="12" text-anchor="middle" fill="#4c1d95">OPA protocol: tables,</text>
+  <text x="457" y="606" font-size="12" text-anchor="middle" fill="#4c1d95">row filters, masks</text>
+  <rect x="600" y="542" width="255" height="82" rx="10" fill="#ffffff" stroke="#7c3aed"/>
+  <text x="727" y="566" font-size="14" font-weight="700" text-anchor="middle" fill="#5b21b6">sail-gateway role</text>
+  <text x="727" y="588" font-size="12" text-anchor="middle" fill="#4c1d95">admits users only to</text>
+  <text x="727" y="606" font-size="12" text-anchor="middle" fill="#4c1d95">their team's Sail</text>
+  <rect x="870" y="542" width="270" height="82" rx="10" fill="#ffffff" stroke="#7c3aed"/>
+  <text x="1005" y="566" font-size="14" font-weight="700" text-anchor="middle" fill="#5b21b6">catalog gateway</text>
+  <text x="1005" y="588" font-size="12" text-anchor="middle" fill="#4c1d95">in front of Lakekeeper: per-request,</text>
+  <text x="1005" y="606" font-size="12" text-anchor="middle" fill="#4c1d95">table-scoped S3 keys, ≤ 15 min</text>
+
+  <text x="40" y="682" font-size="13" font-weight="700" fill="#047857">ENGINES AND DATA (third-party, unchanged)</text>
+  <rect x="40" y="692" width="255" height="70" rx="10" fill="#ecfdf5" stroke="#047857"/>
+  <text x="167" y="720" font-size="14" font-weight="700" text-anchor="middle" fill="#065f46">Lakekeeper catalog</text>
+  <text x="167" y="742" font-size="12" text-anchor="middle" fill="#065f46">Iceberg REST, PostgreSQL</text>
+  <rect x="310" y="692" width="255" height="70" rx="10" fill="#ecfdf5" stroke="#047857"/>
+  <text x="437" y="720" font-size="14" font-weight="700" text-anchor="middle" fill="#065f46">Trino</text>
+  <text x="437" y="742" font-size="12" text-anchor="middle" fill="#065f46">behind nginx, JWT only</text>
+  <rect x="580" y="692" width="255" height="70" rx="10" fill="#ecfdf5" stroke="#047857"/>
+  <text x="707" y="720" font-size="14" font-weight="700" text-anchor="middle" fill="#065f46">Sail (one per team)</text>
+  <text x="707" y="742" font-size="12" text-anchor="middle" fill="#065f46">Spark-compatible, Rust</text>
+  <rect x="850" y="692" width="290" height="70" rx="10" fill="#ecfdf5" stroke="#047857"/>
+  <text x="995" y="720" font-size="14" font-weight="700" text-anchor="middle" fill="#065f46">SeaweedFS object storage</text>
+  <text x="995" y="742" font-size="12" text-anchor="middle" fill="#065f46">S3 + STS temporary keys</text>
+
+  <line x1="215" y1="182" x2="215" y2="230" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="225" y="212" font-size="12" fill="#334155">log in</text>
+  <line x1="595" y1="182" x2="595" y2="230" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="605" y="212" font-size="12" fill="#334155">client login</text>
+  <line x1="770" y1="277" x2="798" y2="277" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="405" y1="322" x2="405" y2="370" stroke="#334155" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="415" y="352" font-size="12" fill="#334155">groups (live check)</text>
+
+  <line x1="187" y1="624" x2="187" y2="690" stroke="#334155" stroke-width="2" marker-start="url(#a)"/>
+  <line x1="457" y1="624" x2="437" y2="690" stroke="#334155" stroke-width="2" marker-start="url(#a)"/>
+  <line x1="727" y1="624" x2="707" y2="690" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <line x1="1005" y1="624" x2="995" y2="690" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="1012" y="662" font-size="12" fill="#334155">STS keys</text>
+
+  <text x="40" y="800" font-size="13" fill="#475569">Arrow up into an adapter: the engine asks for a decision. Arrow down from a gateway: it sits in the request path and forwards only what is allowed.</text>
+  <text x="40" y="822" font-size="13" fill="#475569">Open gaps: Sail protected tables wait for a Sail release with vended credentials; Trino needs a restart after a long IdP outage.</text>
+  <text x="40" y="844" font-size="12" fill="#94a3b8">datopsis-authz, 2026-12-25.</text>
+</svg>

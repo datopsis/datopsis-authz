@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="720" viewBox="0 0 1100 720" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#334155"/>
+    </marker>
+    <marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/>
+    </marker>
+  </defs>
+  <rect width="1100" height="720" fill="#ffffff"/>
+  <text x="40" y="44" font-size="24" font-weight="700" fill="#0f172a">Identity (IdP) vs authorization (authz): one query, two questions</text>
+  <text x="40" y="70" font-size="14" fill="#475569">The IdP answers "who are you?" once, at login. Authz answers "may you do this?" on every request.</text>
+
+  <rect x="40" y="250" width="150" height="90" rx="10" fill="#f1f5f9" stroke="#334155"/>
+  <text x="115" y="285" font-size="16" font-weight="700" text-anchor="middle" fill="#0f172a">alice</text>
+  <text x="115" y="307" font-size="13" text-anchor="middle" fill="#475569">analyst, team_a</text>
+  <text x="115" y="325" font-size="13" text-anchor="middle" fill="#475569">(person or agent)</text>
+
+  <rect x="300" y="100" width="300" height="120" rx="10" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+  <text x="450" y="128" font-size="16" font-weight="700" text-anchor="middle" fill="#075985">Identity provider (Rauthy)</text>
+  <text x="450" y="150" font-size="13" text-anchor="middle" fill="#0c4a6e">Who are you? Password, passkey, MFA</text>
+  <text x="450" y="170" font-size="13" text-anchor="middle" fill="#0c4a6e">Issues a signed token (OIDC / JWT):</text>
+  <text x="450" y="192" font-size="13" text-anchor="middle" fill="#0c4a6e" font-family="Consolas, monospace">sub=alice  groups=[team_a]  exp=15 min</text>
+
+  <rect x="300" y="270" width="300" height="100" rx="10" fill="#f1f5f9" stroke="#334155" stroke-width="2"/>
+  <text x="450" y="300" font-size="16" font-weight="700" text-anchor="middle" fill="#0f172a">Query engine</text>
+  <text x="450" y="322" font-size="13" text-anchor="middle" fill="#475569">Trino, Sail or PyIceberg</text>
+  <text x="450" y="344" font-size="13" text-anchor="middle" fill="#475569">checks the token's signature only</text>
+
+  <rect x="720" y="250" width="340" height="150" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
+  <text x="890" y="278" font-size="16" font-weight="700" text-anchor="middle" fill="#5b21b6">Authorization platform (ours)</text>
+  <text x="890" y="300" font-size="13" text-anchor="middle" fill="#4c1d95">May alice SELECT sales.orders?</text>
+  <text x="890" y="320" font-size="13" text-anchor="middle" fill="#4c1d95">Cedar policies + grants + relationships</text>
+  <text x="890" y="346" font-size="13" text-anchor="middle" fill="#4c1d95" font-weight="700">Allow, only rows region = 'EU',</text>
+  <text x="890" y="364" font-size="13" text-anchor="middle" fill="#4c1d95" font-weight="700">mask the email column</text>
+  <text x="890" y="386" font-size="12" text-anchor="middle" fill="#6d28d9">every decision written to the audit log</text>
+
+  <rect x="300" y="430" width="300" height="80" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="2"/>
+  <text x="450" y="460" font-size="16" font-weight="700" text-anchor="middle" fill="#065f46">Catalog + storage</text>
+  <text x="450" y="482" font-size="13" text-anchor="middle" fill="#065f46">Lakekeeper, SeaweedFS (S3)</text>
+  <text x="450" y="500" font-size="12" text-anchor="middle" fill="#065f46">short-lived, table-scoped credentials</text>
+
+  <path d="M190,270 C240,240 250,180 298,165" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="200" y="205" font-size="13" fill="#0f172a" font-weight="700">1 log in</text>
+  <path d="M300,190 C250,215 225,245 192,262" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#a)"/>
+  <text x="225" y="250" font-size="12" fill="#475569">token</text>
+
+  <line x1="190" y1="315" x2="298" y2="315" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="196" y="360" font-size="13" fill="#0f172a" font-weight="700">2 query + token</text>
+
+  <line x1="600" y1="305" x2="718" y2="305" stroke="#7c3aed" stroke-width="2" marker-end="url(#ad)"/>
+  <text x="612" y="295" font-size="13" fill="#5b21b6" font-weight="700">3 ask</text>
+  <line x1="718" y1="340" x2="602" y2="340" stroke="#7c3aed" stroke-width="2" marker-end="url(#ad)"/>
+  <text x="612" y="360" font-size="13" fill="#5b21b6" font-weight="700">4 decision</text>
+
+  <path d="M890,250 C890,170 760,160 602,160" fill="none" stroke="#7c3aed" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#ad)"/>
+  <text x="700" y="148" font-size="12" fill="#5b21b6">is alice still in team_a? (live, ~250 ms cache)</text>
+
+  <line x1="450" y1="370" x2="450" y2="428" stroke="#334155" stroke-width="2" marker-end="url(#a)"/>
+  <text x="460" y="405" font-size="13" fill="#0f172a" font-weight="700">5 read allowed data only</text>
+
+  <rect x="40" y="545" width="500" height="150" rx="10" fill="#e0f2fe" stroke="#0369a1"/>
+  <text x="60" y="572" font-size="15" font-weight="700" fill="#075985">IdP = authentication: who you are</text>
+  <text x="60" y="596" font-size="13" fill="#0c4a6e">• Owns users, passwords, passkeys, MFA, groups</text>
+  <text x="60" y="616" font-size="13" fill="#0c4a6e">• Issues standard tokens (OpenID Connect)</text>
+  <text x="60" y="636" font-size="13" fill="#0c4a6e">• Knows nothing about tables, rows or columns</text>
+  <text x="60" y="656" font-size="13" fill="#0c4a6e">• Commodity: Rauthy kept (decided 2026-12-14),</text>
+  <text x="60" y="676" font-size="13" fill="#0c4a6e">  Keycloak tested as fallback</text>
+
+  <rect x="560" y="545" width="500" height="150" rx="10" fill="#ede9fe" stroke="#7c3aed"/>
+  <text x="580" y="572" font-size="15" font-weight="700" fill="#5b21b6">Authz = authorization: what you may do</text>
+  <text x="580" y="596" font-size="13" fill="#4c1d95">• Owns policies, grants, roles, row filters, masks</text>
+  <text x="580" y="616" font-size="13" fill="#4c1d95">• Decides on every request, fails closed</text>
+  <text x="580" y="636" font-size="13" fill="#4c1d95">• Same rules for every engine, one audit trail</text>
+  <text x="580" y="656" font-size="13" fill="#4c1d95">• Our product: Cedar, built as datopsis-authz</text>
+  <text x="580" y="676" font-size="13" fill="#4c1d95">  (decided 2026-11-16)</text>
+</svg>
