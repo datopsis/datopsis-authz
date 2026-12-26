@@ -92,6 +92,40 @@ a separate binary; no service topology or team-identity change is introduced.
 - `cargo check -p lakekeeper-authz --tests --locked`: PASS. Adapter runtime unit execution is pending CI.
 - Python tests: 38 PASS; S1 fixture unit tests: 12 PASS.
 - rustfmt, LF validation, YAML safe_load, diff whitespace and lock baseline: PASS.
-- Lock records: 88 added, 49 removed, 20 modified at unchanged identity.
+- Lock records after serde_json follow-up: 89 added, 50 removed, 20 modified at unchanged identity.
   A version/source update appears as a removed record and an added record.
 - Runtime tests, images, RustSec and architecture evidence are CI-only and pending.
+
+## CI run 51885020032 (f969cef)
+
+[Actions evidence](https://github.com/datopsis/datopsis-authz/actions/runs/51885020032).
+Lint reached the RustSec gate; prior lint steps passed. FIDO metadata failed
+closed on a live-feed SHA-256 mismatch after a cache miss. No retry: this is not
+a transient transport failure. Do not refresh the approved Rauthy source pin or
+accept new feed bytes without coordinator approval.
+
+Native amd64: BLOCKED / not run. Native arm64: BLOCKED / not run.
+On **each** architecture, C1–C8, S1/S2/S3, slices 1–4, 4c adversarial,
+D2/gateway/adversarial, D09, unreserved paths, image build/hardening/scanners,
+authz image gate and lakekeeper-authz shipped RustSec are NOT VERIFIED.
+RustSec advisory tracking failed because the complete two-image/two-architecture
+evidence was absent; the aggregate test gate failed as required.
+
+Source-runtime RustSec artifact (not shipped image evidence):
+
+- quick-xml 0.40.1: blocking RUSTSEC-2026-0194 and RUSTSEC-2026-0195; patched >=0.41.0.
+  Azure at the mandated upstream revision requires ^0.40, so Cargo rejects 0.41.0.
+  No patch, fork edit, feature removal or exemption applied.
+- serde_json 1.0.154: blocking RUSTSEC-2026-0649, -0650, -0659.
+  Follow-up lock update selects compatible 1.0.157 (patched for all three).
+- chrono 0.4.45: RUSTSEC-2026-0543 unmaintained, no patch; report-only.
+- libsqlite3-sys RUSTSEC-2026-0459 and paste RUSTSEC-2024-0436: build/unselected,
+  report-only.
+- serde, serde_core, serde_derive 1.0.229: yanked registry warnings, report-only.
+  pin-project-lite 0.2.17 is absent; selected 0.2.19 has no yank warning here.
+
+Coordinator blockers: an approved refreshed Rauthy fixture pin/feed or availability
+of the exact originally pinned bytes (still fully verified); an approved upstream
+Lakekeeper/Azure fix for quick-xml's ^0.40 constraint. No upstream posts made.
+
+Follow-up validation: workspace cargo check --locked PASS after serde_json 1.0.157; 38 Python tests, YAML, LF, whitespace and lock baseline PASS. GitHub cache metadata lists no FIDO feed cache in this repository. No local scanners or runtime checks run.
