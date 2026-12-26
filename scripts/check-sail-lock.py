@@ -18,4 +18,6 @@ BASE = "b73ce202fcaaaccf74f0c4a139f14fd228b32e38df76e8ce04faf2c6e776da71"
 lock = tomllib.loads(Path('Cargo.lock').read_text())
 actual = hashlib.sha256(json.dumps(lock,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 assert actual == BASE, 'Additional Cargo.lock changes need coordinator approval'
+assert hashlib.sha256(Path('Cargo.lock').read_bytes()).hexdigest() == json.loads(
+    Path('artifacts/images.lock.json').read_text())['cargo_lock_sha256'], 'Image manifest Cargo.lock digest is stale'
 print('Cargo.lock matches the reviewed coordinator-approved slice-4a baseline.')

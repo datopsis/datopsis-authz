@@ -183,3 +183,39 @@ The pending report update and fixture refresh are committed together for one pus
 No test assertions change. Quick-xml stays honestly RED without patch/exemption;
 its expected failure does not authorize skipping the native runtime qualification.
 New native results are pending Actions for the refreshed fixture.
+
+## Native run 51906231496: provenance failure and correction
+
+Tested head `d756a6ad133974554752c3089fc607cf87b1af05`.
+[Actions run](https://github.com/datopsis/datopsis-authz/actions/runs/51906231496).
+FIDO metadata and full fixture verification PASS on amd64 and arm64 with serial 312.
+Official checksum-pinned Rust 1.95.0 host acquisition and locked UBI inputs PASS.
+
+Both native builds FAIL before cargo fetch: `artifacts/images.lock.json` still
+carried the previous raw Cargo.lock digest. The canonical frozen-lock baseline
+was current, but the separate image provenance digest had been missed. The
+existing Containerfile assertion correctly failed. Corrected only that digest to
+`e55e34f001b9546ceb2aa4fc137059b44a9051f7dcf803a8bda716e234cd5705`
+and added its equality assertion to the existing lightweight lock validator so
+this inconsistency is caught before expensive builds. No Cargo.lock package or
+external source changed, and the image assertion remains intact.
+
+Per architecture (amd64 AND arm64):
+
+- Fixture unit checks PASS (12 tests).
+- Serve contracts PASS (43 tests, 30 ignored), including D09 broker, D2 catalog
+  contracts and unreserved-path unit regressions. These are unit evidence only.
+- 4c adversarial unit checks PASS: 8 authz-core tests and 30 authz-serve tests.
+- C1–C8 and S1/S2/S3 harness results remain BLOCKED in initialized artifacts.
+- Slice 1–4 container/runtime regressions, 4c serve/image/runtime harnesses,
+  D2 gateway/adversarial runtime and D09 runtime evidence NOT VERIFIED.
+- Both hardened image builds FAIL at provenance; hardening assertions, scanners,
+  authz image gate, lakekeeper-authz image gate and shipped RustSec NOT RUN.
+- Adapter's new unit tests in the image workspace suite NOT RUN (build stopped
+  before that stage). Unreserved-path native units PASS; runtime checks not run.
+
+Lint remains expected RED on quick-xml; tracking and aggregate test gates FAIL
+on missing native image evidence. No exemption or upstream patch applied.
+Local correction validation: 38 Python checks, LF, whitespace, YAML safe_load and
+both canonical/raw lock validations PASS. A changed provenance manifest requires
+new native build evidence; no unchanged failed-job rerun requested.
