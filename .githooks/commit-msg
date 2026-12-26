@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Blocks a commit whose message or identity carries coding-agent attribution.
+# Enable once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+here=$(dirname "$0")
+"$here/check-attribution" message "$1"
+"$here/check-attribution" ident "$(git var GIT_AUTHOR_IDENT | sed 's/ [0-9]* [-+][0-9]*$//')" author
+"$here/check-attribution" ident "$(git var GIT_COMMITTER_IDENT | sed 's/ [0-9]* [-+][0-9]*$//')" committer

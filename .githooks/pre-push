@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Second local layer: re-checks every commit about to be pushed, including ones
+# made with --no-verify, amended, rebased or created before the hook existed.
+set -euo pipefail
+here=$(dirname "$0")
+zero=0000000000000000000000000000000000000000
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+  [[ $local_sha == "$zero" ]] && continue # branch deletion
+  if [[ $remote_sha == "$zero" ]]; then
+    # New branch: check commits not already on any remote branch.
+    for sha in $(git rev-list "$local_sha" --not --remotes); do
+      "$here/check-attribution" commit "$sha"
+    done
+  else
+    "$here/check-attribution" range "$remote_sha" "$local_sha"
+  fi
+done

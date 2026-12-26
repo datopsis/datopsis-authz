@@ -1,0 +1,33 @@
+name: No agent attribution
+# AGENTS.md "Git conventions": commits and PR bodies carry no coding-agent
+# attribution or session trailers, and no agent author/committer identity.
+# The local hooks are the real defence; this is the backstop before a merge
+# (a squash merge copies Co-authored-by trailers into the commit on main).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  no-agent-attribution:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check commit messages and PR body
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        # Same script as the local commit-msg and pre-push hooks.
+        run: |
+          set -euo pipefail
+          bash .githooks/check-attribution range "$BASE_SHA" "$HEAD_SHA"
+          printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
+          bash .githooks/check-attribution message "$RUNNER_TEMP/pr-body.txt"
