@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Rejects coding-agent attribution (AGENTS.md "Git conventions").
+# One source of truth for the commit-msg hook, the pre-push hook and CI.
+#
+#   check-attribution message <file>   check a commit message file
+#   check-attribution ident <ident>    check a "Name <email>" identity
+#   check-attribution commit <sha>     check one commit's message, author and committer
+#   check-attribution range <a> <b>    check every commit in a..b (all of b's history if a is all zeros)
+set -euo pipefail
+
+# Trailers, footers and session links that agents add. Dependabot and human
+# co-authors stay allowed.
+message_pattern='(co-authored-by:.*(claude|codex|anthropic|openai|chatgpt|copilot|cursor|gemini|devin|aider|cloudroom)|claude-session:|generated (with|by) \[?(claude|codex|copilot|cursor)|built with \[?cloudroom|claude\.ai/code/session|chatgpt\.com/codex)'
+# Author or committer identities that belong to an agent, not a person.
+ident_pattern='(claude|anthropic|codex|openai|chatgpt|copilot|cursor|gemini|devin|aider|cloudroom)'
+
+fail() { echo "check-attribution: $*" >&2; exit 1; }
+
+check_message() { # $1 = text, $2 = label
+  local hits
+  if hits=$(printf '%s\n' "$1" | grep -Ei "$message_pattern"); then
+    fail "$2 carries coding-agent attribution:
+$hits
+Remove it; see AGENTS.md \"Git conventions\"."
+  fi
+}
+
+check_ident() { # $1 = "Name <email>", $2 = label
+  if printf '%s\n' "$1" | grep -Eiq "$ident_pattern"; then
+    fail "$2 identity looks like a coding agent: $1
+Commit as the human maintainer; see AGENTS.md \"Git conventions\"."
+  fi
+}
+
+check_commit() { # $1 = sha
+  check_message "$(git log -1 --format=%B "$1")" "commit $1"
+  check_ident "$(git log -1 --format='%an <%ae>' "$1")" "commit $1 author"
+  check_ident "$(git log -1 --format='%cn <%ce>' "$1")" "commit $1 committer"
+}
+
+case "${1:-}" in
+  message)
+    # Ignore the comment lines git adds to the editor template.
+    check_message "$(grep -v '^#' "$2" || true)" "the commit message"
+    ;;
+  ident)
+    check_ident "$2" "the $3"
+    ;;
+  range)
+    base=$2 head=$3
+    if [[ $base =~ ^0+$ ]]; then revs=$(git rev-list "$head"); else revs=$(git rev-list "$base..$head"); fi
+    for sha in $revs; do check_commit "$sha"; done
+    ;;
+  commit)
+    check_commit "$2"
+    ;;
+  *)
+    fail "usage: check-attribution message <file> | ident <ident> <label> | commit <sha> | range <base> <head>"
+    ;;
+esac
