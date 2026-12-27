@@ -12,6 +12,8 @@ import zlib
 from rustsec_policy import classify, write_summary
 from rustsec_upstream import classify_upstream, validate_report
 
+IMAGES = ("authz", "lakekeeper-authz")
+
 
 def inventory(path):
     data = path.read_bytes()
@@ -60,7 +62,7 @@ def main():
     args = parser.parse_args()
     root = Path('reports/images')
     if args.inventory_only:
-        for name in ['authz', 'lakekeeper-authz']:
+        for name in IMAGES:
             directory = root/name
             metadata = image_inventory(name, directory/'binary')
             (directory/'cargo-auditable.json').write_text(json.dumps(metadata,indent=2)+'\n')
@@ -75,7 +77,8 @@ def main():
     report = json.loads(result.stdout)
     (root/'full-lock-rustsec.json').write_text(json.dumps(report, indent=2)+'\n')
     blocked = False
-    for name in ['authz', 'lakekeeper-authz']:
+    lakekeeper_classification = None
+    for name in IMAGES:
         directory = root/name
         binary = directory/'binary'
         metadata = image_inventory(name, binary)
@@ -84,7 +87,8 @@ def main():
         classification = classify(report, packages)
         if name == 'lakekeeper-authz':
             graph_path = directory/'lakekeeper-graph.json'
-            classification = classify_upstream(classification, json.loads(graph_path.read_text()))
+            lakekeeper_classification = classify_upstream(classification, json.loads(graph_path.read_text()))
+            classification = lakekeeper_classification
         yanked = shipped_yanked(report, packages)
         output = {'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
                   'database':report['database'], 'shipped_package_count':len(packages),
@@ -106,7 +110,9 @@ def main():
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
                 handle.write(yank_summary+'\n\n')
         blocked |= bool(classification['blocking'] or yanked)
-    validate_report(classification['upstream_only'])
+    if lakekeeper_classification is None:
+        raise ValueError('Missing shipped Lakekeeper RustSec classification')
+    validate_report(lakekeeper_classification['upstream_only'])
     return int(blocked)
 
 

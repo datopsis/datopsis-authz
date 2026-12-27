@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, str(Path('scripts').resolve()))
 import tempfile
 import unittest
+from unittest.mock import patch
 import zlib
 
 spec = importlib.util.spec_from_file_location('shipped', 'scripts/shipped-rustsec.py')
@@ -71,3 +72,33 @@ class EmbeddedInventory(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     shipped.image_inventory('authz', path)
                 self.assertEqual(shipped.image_inventory('lakekeeper-authz', path), info)
+
+    def test_shipped_report_uses_lakekeeper_classification_in_reverse_order(self):
+        upstream_rows = [{'advisory': {'id': 'RUSTSEC-2026-0194'}}]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'Cargo.lock').write_text('version = 4\n')
+            for name in ('lakekeeper-authz', 'authz'):
+                image = root/'reports/images'/name
+                image.mkdir(parents=True)
+                (image/'binary').write_bytes(elf(self.valid()))
+            (root/'reports/images/lakekeeper-authz/lakekeeper-graph.json').write_text('{}')
+            audit = {'database': {}, 'warnings': {}}
+            baseline = {'blocking': [], 'report_only_no_patch': [],
+                        'report_only_build_or_unselected': [], 'report_only_non_advisory_warnings': []}
+            with (patch.object(shipped, 'IMAGES', ('lakekeeper-authz', 'authz')),
+                  patch.object(shipped, 'Path', side_effect=lambda path: root/path),
+                  patch.object(sys, 'argv', ['shipped-rustsec.py']),
+                  patch.object(shipped.subprocess, 'run', return_value=shipped.subprocess.CompletedProcess(
+                      [], 0, stdout=json.dumps(audit))),
+                  patch.object(shipped, 'classify', return_value=baseline),
+                  patch.object(shipped, 'classify_upstream',
+                               return_value={**baseline, 'upstream_only': upstream_rows}),
+                  patch.object(shipped, 'write_summary'),
+                  patch.object(shipped, 'validate_report') as validate):
+                self.assertEqual(shipped.main(), 0)
+                validate.assert_called_once_with(upstream_rows)
+                with patch.object(shipped, 'IMAGES', ('authz',)):
+                    with self.assertRaisesRegex(ValueError, 'Missing.*Lakekeeper'):
+                        shipped.main()
+                validate.assert_called_once()
