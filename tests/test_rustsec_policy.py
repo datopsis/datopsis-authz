@@ -39,6 +39,17 @@ class FixabilityPolicy(unittest.TestCase):
                 self.assertEqual(len(r['blocking']),1)
                 self.assertEqual(r['report_only_no_patch'],[])
 
+    def test_vulnerable_dependency_shared_with_authz_still_blocks(self):
+        authz = parse_runtime_tree('authz-serve v1.0.0\nlibrary v1.0.0\n')
+        catalog = parse_runtime_tree('lakekeeper-bin-datopsis v1.0.0\nlibrary v1.0.0\nxml v1.0.0\n')
+        shared = finding(['>=1.0.1'])
+        test_only = finding(['>=1.0.1'], name='xml')
+        raw = report(shared)
+        raw['vulnerabilities']['list'].append(test_only)
+        result = classify(raw, authz, lakekeeper_test_only=catalog - authz)
+        self.assertEqual(result['blocking'], [shared])
+        self.assertEqual(result['report_only_lakekeeper_test'], [test_only])
+
     def test_no_patch_is_reported_for_every_advisory_type(self):
         for kind in [None,'unsound','unmaintained','notice']:
             with self.subTest(kind=kind):

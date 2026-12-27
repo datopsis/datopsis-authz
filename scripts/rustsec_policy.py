@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 
-GROUPS = ('blocking', 'report_only_no_patch', 'report_only_build_or_unselected')
+GROUPS = ('blocking', 'report_only_no_patch', 'report_only_build_or_unselected', 'report_only_lakekeeper_test')
 
 
 def parse_runtime_tree(tree):
@@ -41,7 +41,12 @@ def audit_findings(report):
     return rows
 
 
-def classify(report, runtime):
+def selected_yanked(report, runtime):
+    return [row for row in report['warnings'].get('yanked', [])
+            if (row['package']['name'], row['package']['version']) in runtime]
+
+
+def classify(report, runtime, *, lakekeeper_test_only=()):
     result = {group: [] for group in GROUPS}
     result['report_only_non_advisory_warnings'] = []
     for row in audit_findings(report):
@@ -60,7 +65,10 @@ def classify(report, runtime):
         patched = row['versions']['patched']
         if not isinstance(patched, list) or not all(isinstance(v, str) and v.strip() for v in patched):
             raise ValueError('Invalid or missing RustSec patched-version evidence')
-        if (package['name'], package['version']) not in runtime:
+        identity = (package['name'], package['version'])
+        if identity in lakekeeper_test_only and identity not in runtime:
+            group = 'report_only_lakekeeper_test'
+        elif identity not in runtime:
             group = 'report_only_build_or_unselected'
         else:
             group = 'blocking' if patched else 'report_only_no_patch'
@@ -72,19 +80,17 @@ def markdown(subject, classification):
     def cell(value):
         return html.escape(str(value)).replace('|', '&#124;').replace('\n', ' ').replace('@', '&#64;')
     lines = [f'## {cell(subject)} RustSec', '',
-             'Shipped advisories with patched versions block, whatever their type. '
+             'Authz advisories with published patches block. Lakekeeper-only findings are report-only. '
              'No-patch shipped advisories are reported and tracked; build-only/unselected advisories are report-only.', '',
              '| Decision | Crate | Version | Advisory | Type | Patched versions |',
              '| --- | --- | --- | --- | --- | --- |']
-    for group in (*GROUPS, 'upstream_only'):
-        for row in classification.get(group, []):
+    for group in GROUPS:
+        for row in classification[group]:
             a, p = row['advisory'], row['package']
             values = [group, p['name'], p['version'], a['id'],
                       a.get('informational') or row.get('warning_kind') or 'vulnerability',
                       ', '.join(row['versions']['patched']) or 'none published']
             lines.append('| '+' | '.join(cell(v) for v in values)+' |')
-    if classification.get('upstream_only'):
-        lines += ['', 'The approved Lakekeeper upstream-only policy applies to the proven rows above.']
     if classification['report_only_non_advisory_warnings']:
         lines += ['', f"Other report-only registry warnings: {len(classification['report_only_non_advisory_warnings'])}."]
     return '\n'.join(lines)+'\n'
@@ -97,3 +103,12 @@ def write_summary(path, subject, classification):
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
             handle.write(text+'\n')
+
+
+def write_yank_summary(subject, rows):
+    packages = ', '.join(f"{row['package']['name']} {row['package']['version']}" for row in rows)
+    text = f'{subject} yanked packages ({len(rows)}): {packages or "none"}'
+    print(text)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
+            handle.write(text+'\n\n')

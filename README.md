@@ -1,7 +1,5 @@
 # datopsis-authz (working name)
 
-[![upstream advisories: 2](https://img.shields.io/badge/upstream%20advisories-2-orange)](docs/RUSTSEC-UPSTREAM.md)
-
 Apache-2.0 catalog authorization service, catalog slice 1, Trino slice 2 and Sail slice 3 of the owner-approved MVP
 (2026-11-17). The owner will rename this repository. The four spike PRs remain
 open as evidence. Native C1–C8 and dependency-gate results are recorded in the PR;
@@ -97,17 +95,12 @@ service credentials. Keep serve isolated from catalog clients.
 ## Images
 
 The `authz` image runs the single platform binary with an explicit role.
-The `lakekeeper-authz` image compiles our Cedar adapter into unmodified Lakekeeper
-0.15.3. Both use locked UBI 9 source builds, Micro runtimes, UID 10001, verified
-TLS, cargo-auditable inventories and blocking image/RustSec gates.
-See [image configuration, runtime controls and admission](docs/IMAGES.md).
-
-RustSec blocks fixable shipped advisories and shipped yanks. For the
-`lakekeeper-authz` image, the December 26 policy reports and tracks advisories
-when the pinned Lakekeeper graph proves that all published fixes are outside the
-required dependency range. See the [upstream report](docs/RUSTSEC-UPSTREAM.md)
-and [scheduled tracking](docs/RUSTSEC-TRACKING.md). The coordinator-approved
-axum-server 0.9.2 refresh removes rustls-pemfile without changing TLS policy.
+The `lakekeeper-authz` image is a local CI test artifact for the acceptance
+suites until datopsis-catalog replaces it. It is never published. CI reports
+its image findings and Lakekeeper-only dependency findings. Fixable advisories,
+yanks, and image security findings continue to gate authz, including dependencies
+shared with Lakekeeper. See the [owner decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md)
+and the [image guide](docs/IMAGES.md).
 
 Phase D2's proposed/qualification-only `catalog-gateway` role and deployment
 contract are documented in [CATALOG-GATEWAY.md](docs/CATALOG-GATEWAY.md).

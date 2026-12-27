@@ -109,20 +109,18 @@ Validate YAML. Native amd64 and arm64 runtime evidence is required. Containers
 cannot run here; inspect actual Actions logs. Update the spike report and diagram
 with architecture changes. Do not report compilation or unit tests as C1-C8 passes.
 
-Owner decision 2026-12-26 (option B): only the lakekeeper-authz image can
-report upstream-only RustSec advisories. For a fixable advisory, CI must prove
-from the resolved dependency graph that the pinned Lakekeeper commit forces the
-vulnerable version and no patched version can be selected without a Lakekeeper
-change. A selectable fix or insufficient evidence blocks. Track proven findings
-in `docs/RUSTSEC-UPSTREAM.md`, the README badge, and one GitHub issue. CI rejects
-report or badge drift. The authz image has no upstream-only category. Yanked
-shipped crates block for both images. Do not patch Lakekeeper source.
+[Owner decision 2026-12-26](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md): `lakekeeper-authz` is an
+acceptance test artifact until datopsis-catalog replaces it. Never publish,
+release, or offer it. Retain every acceptance suite and upload and summarize
+its image findings and Lakekeeper-only dependencies. Fixable RustSec and yanks
+remain blocking for authz, including dependencies shared with Lakekeeper. The
+authz image scanner and UBI RPM gates stay blocking. Do not patch Lakekeeper.
 
 Rauthy PR #3 is approved for test builds only;
 its SvelteKit gate stays RED pending a separate owner decision. Do not bypass
 its FIDO verification or checksum guards.
 
-Owner decision 2026-11-27: RustSec advisories for shipped crates block iff their
+Owner decision 2026-11-27: RustSec advisories for shipped authz crates block iff their
 `versions.patched` list is nonempty, regardless of advisory type. No-patch
 advisories are reported in job summaries and one scheduled tracking issue;
 build-only/unselected findings remain report-only. No per-ID ignore/exemption

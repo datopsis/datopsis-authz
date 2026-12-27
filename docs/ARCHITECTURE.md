@@ -111,11 +111,10 @@ checking all three clients' catalog permissions; it does not qualify engine
 end-user propagation. An additional IdP outage check waits past the membership
 cache TTL and requires a structured error without metadata or credentials.
 
-`dependency-audit.py` retains full-lock findings and the selected normal runtime
-tree excluding procedural macros. The Lakekeeper pin enables Azure XML support
-and forces quick-xml 0.40.1 through a `^0.40` requirement. CI verifies the
-[upstream-only proof](RUSTSEC-UPSTREAM.md) separately from the shipped inventory.
-SQLite remains blocking when recorded in the catalog ELF inventory.
+`dependency-audit.py` retains both selected runtime trees and the full-lock
+audit. It blocks fixable authz advisories and yanks, including shared dependencies.
+Findings exclusive to the Lakekeeper acceptance artifact are report-only under
+the [owner decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md).
 
 No new crate or version is required for the implementation: sqlx 0.9.0,
 reqwest 0.12.28, sha2 0.10.9 and serde were already locked.

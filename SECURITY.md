@@ -37,12 +37,9 @@ No permit response is returned if audit persistence fails. An unavailable databa
 cannot durably record its own failure; requests fail with 503 and must be recorded
 by deployment access/error monitoring.
 
-The blocking dependency gate covers normal dependencies selected for both shipped
-binaries in their actual workspace feature set. Build-only/unselected findings
-are reported separately. The Lakekeeper-only upstream policy requires a
-[resolved-graph proof](docs/RUSTSEC-UPSTREAM.md) that the pinned dependencies
-exclude every published fix.
-
+The blocking dependency gate covers the production authz binary and all its
+roles, including dependencies shared with the Lakekeeper acceptance binary.
+Lakekeeper-only findings are report-only under the [owner decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md).
 
 Image deployments must enforce read-only roots, UID 10001, no capabilities and
 no-new-privileges. Both public service transports require TLS with operator
@@ -53,7 +50,7 @@ accepted. See [runtime configuration](docs/IMAGES.md).
 
 Shipped RustSec classification comes from each actual binary's cargo-auditable
 runtime inventory; build/proc-macro/unselected dependencies are reported
-separately. Shipped advisories with selectable fixes and all shipped yanks block.
+separately. Authz advisories with published fixes and authz yanks block.
 Shipped advisories with
 no patched version are report-only and tracked; their type alone cannot grant
 an exemption. Build-only/unselected findings remain report-only. Invalid or
@@ -65,5 +62,4 @@ an RPM deferral. Provenance must match the PR head and the artifact lock hash.
 The one [RustSec tracking issue](docs/RUSTSEC-TRACKING.md) is updated only when the
 tracking set (including patch/replacement guidance) changes. Daily checks use
 fresh RustSec data against the latest completed default-branch native image
-inventories, exact source lock, and native graph. A selectable patched version
-blocks automatically in both gates.
+inventories and exact source lock. Fixable authz advisories block in both gates.

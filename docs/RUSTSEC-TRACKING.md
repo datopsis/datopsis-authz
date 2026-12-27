@@ -1,36 +1,24 @@
 # RustSec fixability and tracking
 
-Owner decision: 2026-11-27. Both the source lint gate and the binary-inventory
-gate use `scripts/rustsec_policy.py`, with the December 26 upstream proof applied only to Lakekeeper findings.
+The [December 26 owner decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md) makes
+`lakekeeper-authz` an acceptance test artifact. Lint audits separate authz and
+Lakekeeper runtime trees. Native CI checks each built ELF inventory.
 
 | Finding | Gate decision |
 | --- | --- |
-| Shipped RustSec advisory with a selectable fix or insufficient upstream proof | BLOCK |
-| Lakekeeper-only advisory with all fixes excluded by its pinned graph | REPORT and TRACK |
-| Shipped yanked crate | BLOCK |
-| Shipped advisory with empty `versions.patched` | REPORT in job summary and TRACK in one issue |
-| Build-only / unselected advisory | Separate report only |
-| Missing / malformed evidence, scanner execution failure | Fail closed |
-
-The binary gate reads the actual ELF's cargo-auditable runtime inventory; source
-lint uses the normal dependency graph excluding procedural macros. Both retain
-the raw full-lock audit and all warnings. Stable Cargo metadata may overinclude
-crates (notably SQLite); no manual reachability exemption is applied.
-
-`axum-server =0.9.2` removes rustls-pemfile. Chrono's unmaintained advisory has no
-patched version and therefore becomes report-only. A type such as unmaintained
-or unsound never independently controls the decision: a published patch makes
-any shipped advisory blocking. See the [native upstream advisory report](RUSTSEC-UPSTREAM.md) for the
-quick-xml proof. Each architecture checks the complete report and README badge
-against its own classification. SQLite remains blocking in the binary inventory.
-Image-scanner and UBI policy remain in effect.
+| Fixable authz advisory or authz yank, including dependencies shared with Lakekeeper | Block |
+| Lakekeeper-only dependency finding | Report in CI summaries and artifacts |
+| Lakekeeper test image Trivy, Grype, and UBI RPM finding | Report in CI summaries and artifacts |
+| Advisory without a patch | Report and track |
+| Build-only or unselected advisory | Report separately |
+| Missing or malformed evidence | Fail closed |
 
 ## The one tracking issue
 
 The native CI follow-on job reads both complete architecture/image report sets
 and upserts one issue identified by a repository-wide marker. It validates the
 binary/source identities and refuses partial, mixed or malformed evidence. It
-reports no-patch and verified upstream-only shipped advisories. Build-only or
+reports no-patch shipped advisories. Build-only or
 unselected findings remain in CI reports. It serializes issue updates across workflows, checks all open and
 closed issues for the marker, and refuses duplicate marked issues.
 

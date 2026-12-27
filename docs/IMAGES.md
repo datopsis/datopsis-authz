@@ -1,7 +1,8 @@
 # Hardened images (slice 4a)
 
 This PR builds two native images from the same repository head on amd64 and
-arm64. They are test artifacts until all blocking security gates pass.
+arm64. The authz image must pass blocking security gates. The Lakekeeper image
+is an acceptance test artifact.
 
 | Image | Binary | Commands |
 | --- | --- | --- |
@@ -106,14 +107,12 @@ Its availability policy and thresholds are unchanged.
 The independent RustSec gate reads the shipped ELF's `.dep-v0` section, requires
 cargo-auditable format 2 or newer, separates runtime from build/proc-macro
 packages, and classifies every full-lock vulnerability and advisory warning.
-Runtime advisories with published fixes and shipped yanks block. The catalog
-image can report an advisory as upstream-only when the resolved graph proves
-the Lakekeeper pin excludes every published fix. See the
-[upstream report](RUSTSEC-UPSTREAM.md). No-patch runtime advisories are reported
-and tracked. Packages outside the binary runtime scope are reported separately.
-Missing or malformed evidence fails closed. SQLite remains blocking in the
-catalog ELF inventory. Native CI records inverse Cargo trees, target artifacts
-and fingerprints, and symbol and string probes for the shipped catalog ELF.
+Runtime advisories with published fixes and yanks block for authz, including
+dependencies shared with Lakekeeper. RustSec findings exclusive to Lakekeeper
+and its Trivy, Grype and UBI image findings are reported in job summaries and
+retained as artifacts. Missing or malformed scan evidence fails closed. Under
+the [owner decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md), the Lakekeeper image is built locally
+in CI for acceptance only and never published.
 
 Native CI retains raw scanners, UBI availability evidence, RustSec reports,
 embedded inventories and hardening/size/provenance results. The required lint

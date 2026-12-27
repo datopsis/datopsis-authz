@@ -15,6 +15,6 @@
 <text x="530" y="242" font-size="16">Lakekeeper 0.13.9 · no upstream source patches</text>
 <rect x="30" y="285" width="940" height="85" rx="8" fill="#ffe8d8"/>
 <text x="50" y="313" font-size="17">UID 10001 · read-only root · no capabilities · no-new-privileges</text>
-<text x="50" y="339" font-size="16">Trivy + Grype / UBI availability gate · shipped RustSec blocks (quick-xml remains RED)</text>
+<text x="50" y="339" font-size="16">Authz security findings gate admission · Lakekeeper test artifact findings are reported</text>
 <text x="50" y="360" font-size="15">Build-only report separate · C1–C8, Trino and Sail remain required on both CPUs</text>
 </g></svg>

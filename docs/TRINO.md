@@ -131,4 +131,4 @@ The owner's release-tempo decision requires the live feed to match its locked
 bytes. A newer publication blocks builds until rauthy-ubi refreshes and the
 coordinator approves a new pin. No in-repository feed or fallback is used; do not
 work around checksum, freshness or authenticated-feed verification guards.
-No new Cargo crate or version is needed. See the [Lakekeeper advisory report](RUSTSEC-UPSTREAM.md).
+No new Cargo crate or version is needed. See the [Lakekeeper test artifact decision](https://github.com/datopsis/datopsis-authz/blob/bf5ea6f1ccd37902efe1c22ac2e29a9c7c530bef/docs/decisions/2026-12-26-lakekeeper-authz-not-a-product.md).

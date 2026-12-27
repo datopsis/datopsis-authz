@@ -9,10 +9,7 @@ import struct
 import subprocess
 import zlib
 
-from rustsec_policy import classify, write_summary
-from rustsec_upstream import classify_upstream, validate_report
-
-IMAGES = ("authz", "lakekeeper-authz")
+from rustsec_policy import classify, selected_yanked as shipped_yanked, write_summary, write_yank_summary
 
 
 def inventory(path):
@@ -50,19 +47,13 @@ def image_inventory(name, path):
     return metadata
 
 
-def shipped_yanked(report, packages):
-    # audit_findings/classify validates warning shape before this is called.
-    return [row for row in report['warnings'].get('yanked', [])
-            if (row['package']['name'], row['package']['version']) in packages]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inventory-only', action='store_true')
     args = parser.parse_args()
     root = Path('reports/images')
     if args.inventory_only:
-        for name in IMAGES:
+        for name in ['authz', 'lakekeeper-authz']:
             directory = root/name
             metadata = image_inventory(name, directory/'binary')
             (directory/'cargo-auditable.json').write_text(json.dumps(metadata,indent=2)+'\n')
@@ -76,43 +67,40 @@ def main():
         raise RuntimeError('RustSec execution failed: '+result.stderr)
     report = json.loads(result.stdout)
     (root/'full-lock-rustsec.json').write_text(json.dumps(report, indent=2)+'\n')
+    images = {name: image_inventory(name, root/name/'binary')
+              for name in ('authz', 'lakekeeper-authz')}
+    runtime = {name: {(p['name'], p['version']) for p in metadata['packages']
+                      if p.get('kind', 'runtime') == 'runtime'}
+               for name, metadata in images.items()}
+    authz = runtime['authz']
     blocked = False
-    lakekeeper_classification = None
-    for name in IMAGES:
+    for name, metadata in images.items():
         directory = root/name
         binary = directory/'binary'
-        metadata = image_inventory(name, binary)
         (directory/'cargo-auditable.json').write_text(json.dumps(metadata, indent=2)+'\n')
-        packages = {(p['name'], p['version']) for p in metadata['packages'] if p.get('kind', 'runtime') == 'runtime'}
-        classification = classify(report, packages)
-        if name == 'lakekeeper-authz':
-            graph_path = directory/'lakekeeper-graph.json'
-            lakekeeper_classification = classify_upstream(classification, json.loads(graph_path.read_text()))
-            classification = lakekeeper_classification
-        yanked = shipped_yanked(report, packages)
+        packages = runtime[name]
+        shared = packages & authz
+        test_only = packages - authz
+        classification = classify(report, shared, lakekeeper_test_only=test_only)
+        yanked = shipped_yanked(report, shared)
+        test_yanked = shipped_yanked(report, test_only)
         output = {'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
                   'database':report['database'], 'shipped_package_count':len(packages),
                   'cargo_lock_sha256': hashlib.sha256(Path('Cargo.lock').read_bytes()).hexdigest(),
                   'blocking_shipped':classification['blocking'],
                   'blocking_shipped_yanked':yanked,
+                  'report_only_lakekeeper_test':classification['report_only_lakekeeper_test'],
+                  'report_only_lakekeeper_test_yanked':test_yanked,
                   'yanked_check': 'fail' if yanked else 'pass',
                   'report_only_shipped_no_patch':classification['report_only_no_patch'],
                   'nonblocking_build_only_or_unselected':classification['report_only_build_or_unselected'],
                   'report_only_non_advisory_warnings':classification['report_only_non_advisory_warnings']}
-        if name == 'lakekeeper-authz':
-            output['upstream_only'] = classification['upstream_only']
-            output['graph_sha256'] = hashlib.sha256(graph_path.read_bytes()).hexdigest()
         (directory/'rustsec.json').write_text(json.dumps(output,indent=2)+'\n')
         write_summary(directory/'rustsec.md', name, classification)
-        yank_summary = f'{name}: shipped yanked check: {"FAIL" if yanked else "PASS"} ({len(yanked)} yanked packages)'
-        print(yank_summary)
-        if os.environ.get('GITHUB_STEP_SUMMARY'):
-            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as handle:
-                handle.write(yank_summary+'\n\n')
+        write_yank_summary(f'{name} authz-reachable (blocking)', yanked)
+        if name == 'lakekeeper-authz':
+            write_yank_summary('Lakekeeper-only test image (report-only)', test_yanked)
         blocked |= bool(classification['blocking'] or yanked)
-    if lakekeeper_classification is None:
-        raise ValueError('Missing shipped Lakekeeper RustSec classification')
-    validate_report(lakekeeper_classification['upstream_only'])
     return int(blocked)
 
 

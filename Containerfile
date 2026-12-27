@@ -33,13 +33,8 @@ RUN python3 -c 'import hashlib,json; assert hashlib.sha256(open("Cargo.lock","rb
 FROM acquire AS checked
 RUN --network=none cargo test --workspace --release --locked --offline
 FROM checked AS build
-COPY scripts/lakekeeper-build-evidence.py /lakekeeper-build-evidence.py
-RUN --network=none set -- -p authz-serve -p lakekeeper-bin-datopsis \
-    && cargo auditable build --release --locked --offline "$@" \
-    && python3 /lakekeeper-build-evidence.py /lakekeeper-evidence "$@" \
+RUN --network=none cargo auditable build --release --locked --offline -p authz-serve -p lakekeeper-bin-datopsis \
     && sha256sum --check /cargo-lock.sha256
-FROM scratch AS lakekeeper-build-evidence
-COPY --from=build /lakekeeper-evidence/ /
 # Keep the catalog recipe unchanged. Authz gets its own resolution workspace,
 # because cargo-auditable's stable metadata fallback resolves all workspace members.
 FROM checked AS build-authz
@@ -77,6 +72,7 @@ EXPOSE 8443 50051
 ENTRYPOINT ["/usr/local/bin/datopsis-authz"]
 CMD ["serve"]
 FROM base AS lakekeeper-authz
+LABEL org.opencontainers.image.description="Lakekeeper acceptance test artifact, not for distribution"
 COPY --from=build --chmod=0555 /src/target/release/lakekeeper-bin-datopsis /usr/local/bin/lakekeeper-datopsis
 ENV LAKEKEEPER__BIND_IP=127.0.0.1 LAKEKEEPER__LISTEN_PORT=8182
 EXPOSE 8181
