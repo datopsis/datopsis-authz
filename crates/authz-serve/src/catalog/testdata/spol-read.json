@@ -1,0 +1,8 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Sid": "TableAccess", "Effect": "Allow", "Action": ["s3:GetObject", "s3:GetObjectVersion"], "Resource": ["arn:aws:s3:::lake/phase-d/00000000-0000-0000-0000-000000000002/*"]},
+    {"Sid": "ListBucketForFolder", "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": ["arn:aws:s3:::lake"], "Condition": {"StringLike": {"s3:prefix": "phase-d/00000000-0000-0000-0000-000000000002/*"}}},
+    {"Sid": "GetBucketLocation", "Effect": "Allow", "Action": ["s3:GetBucketLocation"], "Resource": ["arn:aws:s3:::lake"]}
+  ]
+}
