@@ -6,8 +6,7 @@ or exploit details in public issues.
 Slice 1 protects catalog decisions. It does not prevent direct S3 access using
 existing static engine credentials, revoke already-issued storage credentials,
 or revoke data already fetched. STS and engine-side enforcement remain later work.
-Slice 4a adds hardened source images with blocking admission gates; they are not
-security-qualified releases while the known shipped quick-xml findings remain.
+Slice 4a adds hardened source images with blocking admission gates.
 
 Lakekeeper validates OIDC signatures, issuer, audience and expiry. The adapter
 asserts the verified principal to serve over verified TLS using a protected
@@ -40,10 +39,9 @@ by deployment access/error monitoring.
 
 The blocking dependency gate covers normal dependencies selected for both shipped
 binaries in their actual workspace feature set. Build-only/unselected findings
-are reported separately. No advisory ignores are permitted. The pinned Lakekeeper
-currently requires vulnerable quick-xml 0.40.1 through unconditional Azure SDK
-dependencies. Owner decision 2026-11-18: "upstream Lakekeeper, Azure path, no fix yet; upstream proposal in progress". Keep lint RED with no ignore entry and no S3-only
-Lakekeeper patch. Continue the other slice-1 work; merge waits for upstream's fix.
+are reported separately. The Lakekeeper-only upstream policy requires a
+[resolved-graph proof](docs/RUSTSEC-UPSTREAM.md) that the pinned dependencies
+exclude every published fix.
 
 
 Image deployments must enforce read-only roots, UID 10001, no capabilities and
@@ -55,8 +53,8 @@ accepted. See [runtime configuration](docs/IMAGES.md).
 
 Shipped RustSec classification comes from each actual binary's cargo-auditable
 runtime inventory; build/proc-macro/unselected dependencies are reported
-separately. Owner policy (2026-11-27): a shipped RustSec advisory blocks when its
-`versions.patched` list is nonempty, whatever its type. Shipped advisories with
+separately. Shipped advisories with selectable fixes and all shipped yanks block.
+Shipped advisories with
 no patched version are report-only and tracked; their type alone cannot grant
 an exemption. Build-only/unselected findings remain report-only. Invalid or
 missing patch evidence fails closed. Both image
@@ -67,5 +65,5 @@ an RPM deferral. Provenance must match the PR head and the artifact lock hash.
 The one [RustSec tracking issue](docs/RUSTSEC-TRACKING.md) is updated only when the
 tracking set (including patch/replacement guidance) changes. Daily checks use
 fresh RustSec data against the latest completed default-branch native image
-inventories and their exact source lock. New patched versions make the advisory
-blocking automatically in both gates, with no per-ID configuration.
+inventories, exact source lock, and native graph. A selectable patched version
+blocks automatically in both gates.

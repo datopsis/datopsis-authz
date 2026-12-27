@@ -111,18 +111,16 @@ checking all three clients' catalog permissions; it does not qualify engine
 end-user propagation. An additional IdP outage check waits past the membership
 cache TTL and requires a structured error without metadata or credentials.
 
-`dependency-audit.py` retains full-lock findings, the actual selected normal
-runtime tree (excluding procedural macros) and separate blocking/non-blocking classification. quick-xml 0.40.1
-is an unconditional Azure dependency at the Lakekeeper pin, not an optional
-feature that Cargo can disable. libsqlite3-sys is locked but not in the selected
-runtime tree. No feature has been removed yet and no ignore list exists.
+`dependency-audit.py` retains full-lock findings and the selected normal runtime
+tree excluding procedural macros. The Lakekeeper pin enables Azure XML support
+and forces quick-xml 0.40.1 through a `^0.40` requirement. CI verifies the
+[upstream-only proof](RUSTSEC-UPSTREAM.md) separately from the shipped inventory.
+SQLite remains blocking when recorded in the catalog ELF inventory.
+
 No new crate or version is required for the implementation: sqlx 0.9.0,
 reqwest 0.12.28, sha2 0.10.9 and serde were already locked.
 
-Owner decision 2026-11-18: "upstream Lakekeeper, Azure path, no fix yet; upstream proposal in progress". Lint remains RED. No ignore entry and no S3-only
-Lakekeeper patch are permitted. Complete the other slice-1 work; obtain green
-C1–C8 on both architectures using the coordinator-approved repaired Rauthy pin.
-Merge waits for the upstream fix.
+The [RustSec policy](RUSTSEC-TRACKING.md) records the December 26 decision.
 
 Phase D2 adds a qualification-only catalog gateway role in the same authz binary.
 Every catalog client must use its TLS endpoint; the private Lakekeeper listener

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One tracking issue for shipped advisories without patches; no gate exemptions.
+"""Track no-patch and proven upstream-only advisories in one issue.
 
 CI publishes current native reports. The daily workflow refreshes RustSec against
 those same binaries' source lock and inventories. Only changed tracking records
@@ -16,6 +16,7 @@ import re
 import subprocess
 
 from rustsec_policy import classify
+from rustsec_upstream import classify_upstream
 
 MARKER = '<!-- datopsis-rustsec-unpatched-tracking:v1 -->'
 STATE = r'<!-- rustsec-state:([A-Za-z0-9+/=]+) -->'
@@ -86,12 +87,23 @@ def key(row):
 
 
 def collect(found, refreshed=None):
-    no_patch, runtime_rows = {}, {}
-    for (arch,name), (_,_,runtime,raw_path) in sorted(found.items()):
+    tracked, runtime_rows = {}, {}
+    for (arch,name), (_,result,runtime,raw_path) in sorted(found.items()):
         report = refreshed if refreshed is not None else json.loads(raw_path.read_text())
         classification = classify(report, runtime)
-        for row in classification['blocking']+classification['report_only_no_patch']:
+        if name == 'lakekeeper-authz' and 'graph_sha256' in result:
+            graph = (raw_path.parent/name/'lakekeeper-graph.json').read_bytes()
+            if hashlib.sha256(graph).hexdigest() != result['graph_sha256']:
+                raise ValueError('Lakekeeper graph differs from native RustSec evidence')
+            classification = classify_upstream(classification, json.loads(graph))
+            if refreshed is None and classification['upstream_only'] != result['upstream_only']:
+                raise ValueError('Upstream classification differs from native evidence')
+        elif name == 'lakekeeper-authz' and 'upstream_only' in result:
+            raise ValueError('Upstream finding has no graph evidence')
+        for row in classification['blocking']+classification['report_only_no_patch']+classification.get('upstream_only', []):
             value = record(row, f'{name}/{arch}')
+            if 'upstream_proof' in row:
+                value['upstream_proof'] = row['upstream_proof']
             identity = key(value)
             if identity in runtime_rows:
                 previous = runtime_rows[identity]
@@ -100,9 +112,9 @@ def collect(found, refreshed=None):
                 previous['scopes'] = sorted(set(previous['scopes']+value['scopes']))
             else:
                 runtime_rows[identity] = value
-            if not value['patched']:
-                no_patch[identity] = runtime_rows[identity]
-    return no_patch, runtime_rows
+            if not value['patched'] or 'upstream_proof' in value:
+                tracked[identity] = runtime_rows[identity]
+    return tracked, runtime_rows
 
 
 def tracking_records(previous, no_patch, runtime_rows):
@@ -133,7 +145,10 @@ def changes(previous, current):
         label = f"{row['crate']} {row['version']} / {row['advisory']}"
         if not before and not row['patched']:
             lines.append(f'New shipped advisory without a published patch: {label}')
-        if row['patched'] and (not before or before['patched'] != row['patched']):
+        if 'upstream_proof' in row and (not before or before.get('upstream_proof') != row['upstream_proof']):
+            lines.append(f'Proven Lakekeeper upstream-only advisory: {label}')
+        if (row['patched'] and 'upstream_proof' not in row
+                and (not before or before['patched'] != row['patched'] or 'upstream_proof' in before)):
             lines.append(f"FIX AVAILABLE: {label}: {', '.join(row['patched'])}")
         if row['replacement_guidance'] and (not before or before['replacement_guidance'] != row['replacement_guidance']):
             lines.append(f'Replacement guidance published/changed: {label}; review the advisory text below.')
@@ -148,19 +163,19 @@ def render(records, previous, provenance):
     state = {'version':1,'records':records,'fingerprint':fingerprint(records)}
     encoded = base64.b64encode(json.dumps(state,sort_keys=True).encode()).decode()
     lines = [MARKER, f'<!-- rustsec-state:{encoded} -->', '# Shipped RustSec advisory tracking', '',
-             'Owner policy (2026-11-27): patched versions available → BLOCK for shipped crates, '
-             'regardless of advisory type. No published patch → REPORT and TRACK. '
-             'Build-only/unselected crates remain report-only. No per-ID exemption exists.', '',
-             'This one issue tracks no-patch shipped advisories and continues flagging them when a patch appears. '
+             'Fixable shipped advisories block except when the Lakekeeper pin mechanically '
+             'excludes all published fixes. No-patch and proven upstream-only advisories are tracked here.', '',
+             'This issue flags when a published patch becomes selectable. '
              'The scheduled check reads fresh RustSec data for the latest native binary inventories. '
              'Replacement guidance is taken only from the advisory publisher. '
              'No new run/head/database timestamp alone causes a comment.', '',
              f'Last changed evidence: {safe(provenance)}', '',
-             '| Crate | Version | Advisory | Type | Patched versions | Scope |',
-             '| --- | --- | --- | --- | --- | --- |']
+             '| Crate | Version | Advisory | Type | Patched versions | Scope | Status |',
+             '| --- | --- | --- | --- | --- | --- | --- |']
     for r in records:
         lines.append('| '+' | '.join(safe(v) for v in [r['crate'],r['version'],r['advisory'],r['type'],
-                     ', '.join(r['patched']) or 'none published', ', '.join(r['scopes'])])+' |')
+                     ', '.join(r['patched']) or 'none published', ', '.join(r['scopes']),
+                     'upstream-only' if 'upstream_proof' in r else ('blocking' if r['patched'] else 'no patch')])+' |')
     if not records:
         lines += ['', 'No tracked advisories remain in the latest native inventories.']
     for message in changes(previous,records):
@@ -238,10 +253,10 @@ def main():
         if gh('api',f'repos/{repository}/pulls/{number}')['head']['sha'] != revision:
             print('Superseded PR evidence; tracking issue unchanged.')
             return
-    no_patch, runtime_rows = collect(found,refreshed)
-    url, changed = publish(repository,no_patch,runtime_rows,
+    tracked, runtime_rows = collect(found,refreshed)
+    url, changed = publish(repository,tracked,runtime_rows,
                            f"source {revision}; check https://github.com/{repository}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
-    message = f'RustSec tracking issue: {url}; changed={changed}; current no-patch advisories={len(no_patch)}\n'
+    message = f'RustSec tracking issue: {url}; changed={changed}; current advisories tracked={len(tracked)}\n'
     print(message)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as handle:

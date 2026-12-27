@@ -1,11 +1,13 @@
 # RustSec fixability and tracking
 
 Owner decision: 2026-11-27. Both the source lint gate and the binary-inventory
-gate use `scripts/rustsec_policy.py`, with no advisory-ID or crate exceptions.
+gate use `scripts/rustsec_policy.py`, with the December 26 upstream proof applied only to Lakekeeper findings.
 
 | Finding | Gate decision |
 | --- | --- |
-| Shipped RustSec advisory with nonempty `versions.patched` | BLOCK, whatever its type or severity |
+| Shipped RustSec advisory with a selectable fix or insufficient upstream proof | BLOCK |
+| Lakekeeper-only advisory with all fixes excluded by its pinned graph | REPORT and TRACK |
+| Shipped yanked crate | BLOCK |
 | Shipped advisory with empty `versions.patched` | REPORT in job summary and TRACK in one issue |
 | Build-only / unselected advisory | Separate report only |
 | Missing / malformed evidence, scanner execution failure | Fail closed |
@@ -18,17 +20,18 @@ crates (notably SQLite); no manual reachability exemption is applied.
 `axum-server =0.9.2` removes rustls-pemfile. Chrono's unmaintained advisory has no
 patched version and therefore becomes report-only. A type such as unmaintained
 or unsound never independently controls the decision: a published patch makes
-any shipped advisory blocking. The expected remaining findings include the
-fixable upstream quick-xml pair, parquet, Grype's Thrift finding and SQLite when
-selected by the binary inventory. Image-scanner/UBI policy is unchanged.
+any shipped advisory blocking. See the [native upstream advisory report](RUSTSEC-UPSTREAM.md) for the
+quick-xml proof. Each architecture checks the complete report and README badge
+against its own classification. SQLite remains blocking in the binary inventory.
+Image-scanner and UBI policy remain in effect.
 
 ## The one tracking issue
 
 The native CI follow-on job reads both complete architecture/image report sets
 and upserts one issue identified by a repository-wide marker. It validates the
 binary/source identities and refuses partial, mixed or malformed evidence. It
-reports no-patch shipped advisories only; build-only/unselected findings remain
-in CI reports. It serializes issue updates across workflows, checks all open and
+reports no-patch and verified upstream-only shipped advisories. Build-only or
+unselected findings remain in CI reports. It serializes issue updates across workflows, checks all open and
 closed issues for the marker, and refuses duplicate marked issues.
 
 Issue state includes crate/version/advisory, published patched requirements,

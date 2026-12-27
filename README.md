@@ -1,5 +1,7 @@
 # datopsis-authz (working name)
 
+[![upstream advisories: 2](https://img.shields.io/badge/upstream%20advisories-2-orange)](docs/RUSTSEC-UPSTREAM.md)
+
 Apache-2.0 catalog authorization service, catalog slice 1, Trino slice 2 and Sail slice 3 of the owner-approved MVP
 (2026-11-17). The owner will rename this repository. The four spike PRs remain
 open as evidence. Native C1–C8 and dependency-gate results are recorded in the PR;
@@ -9,9 +11,6 @@ The fixture pins coordinator-approved Rauthy main at
 `f101a6264cff9160b53bdb414017ce98abc1ea0f` (FIDO serial 312).
 It retains the hash-keyed FIDO cache and full JWT/x5c plus fresh CRL verification on every use. Its known SvelteKit
 vulnerability gate remains RED pending an owner decision. This test pin does not claim image security qualification.
-The runtime dependency gate also blocks on Lakekeeper's Azure/quick-xml path.
-Owner decision 2026-11-18: "upstream Lakekeeper, Azure path, no fix yet; upstream proposal in progress".
-Lint stays red with no ignore or S3-only patch; merge waits for upstream's fix.
 C1–C8 results will be recorded after native Actions validation.
 
 One Rust workspace produces the platform program (`authz-serve`, installed as
@@ -102,12 +101,12 @@ The `lakekeeper-authz` image compiles our Cedar adapter into unmodified Lakekeep
 0.15.3. Both use locked UBI 9 source builds, Micro runtimes, UID 10001, verified
 TLS, cargo-auditable inventories and blocking image/RustSec gates.
 See [image configuration, runtime controls and admission](docs/IMAGES.md).
-Known quick-xml findings still block release; neither image is security-qualified.
 
-RustSec admission follows the owner's 2026-11-27 fixability rule: shipped
-advisories with patched versions block, no-patch advisories are reported and
-tracked, and build-only/unselected crates are report-only. See
-[scheduled advisory tracking](docs/RUSTSEC-TRACKING.md). The coordinator-approved
+RustSec blocks fixable shipped advisories and shipped yanks. For the
+`lakekeeper-authz` image, the December 26 policy reports and tracks advisories
+when the pinned Lakekeeper graph proves that all published fixes are outside the
+required dependency range. See the [upstream report](docs/RUSTSEC-UPSTREAM.md)
+and [scheduled tracking](docs/RUSTSEC-TRACKING.md). The coordinator-approved
 axum-server 0.9.2 refresh removes rustls-pemfile without changing TLS policy.
 
 Phase D2's proposed/qualification-only `catalog-gateway` role and deployment

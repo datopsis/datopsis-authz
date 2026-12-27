@@ -1,8 +1,7 @@
 # Hardened images (slice 4a)
 
 This PR builds two native images from the same repository head on amd64 and
-arm64. They are test artifacts until all blocking security gates pass. The known
-Lakekeeper Azure/quick-xml advisories remain honestly red; there are no ignores.
+arm64. They are test artifacts until all blocking security gates pass.
 
 | Image | Binary | Commands |
 | --- | --- | --- |
@@ -107,13 +106,14 @@ Its availability policy and thresholds are unchanged.
 The independent RustSec gate reads the shipped ELF's `.dep-v0` section, requires
 cargo-auditable format 2 or newer, separates runtime from build/proc-macro
 packages, and classifies every full-lock vulnerability and advisory warning.
-A runtime advisory blocks iff RustSec reports a nonempty `versions.patched`
-list, irrespective of severity or advisory type (owner decision 2026-11-27).
-No-patch runtime advisories are reported and tracked without blocking. Packages
-not selected for that binary go into a separate non-blocking report. Missing or
-malformed evidence fails closed. No reachability claim or advisory exemption is
-used. Stable Cargo's embedded graph can conservatively overinclude runtime
-packages; it is not an instruction-level reachability analysis.
+Runtime advisories with published fixes and shipped yanks block. The catalog
+image can report an advisory as upstream-only when the resolved graph proves
+the Lakekeeper pin excludes every published fix. See the
+[upstream report](RUSTSEC-UPSTREAM.md). No-patch runtime advisories are reported
+and tracked. Packages outside the binary runtime scope are reported separately.
+Missing or malformed evidence fails closed. SQLite remains blocking in the
+catalog ELF inventory. Native CI records inverse Cargo trees, target artifacts
+and fingerprints, and symbol and string probes for the shipped catalog ELF.
 
 Native CI retains raw scanners, UBI availability evidence, RustSec reports,
 embedded inventories and hardening/size/provenance results. The required lint

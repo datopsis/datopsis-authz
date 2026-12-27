@@ -131,5 +131,4 @@ The owner's release-tempo decision requires the live feed to match its locked
 bytes. A newer publication blocks builds until rauthy-ubi refreshes and the
 coordinator approves a new pin. No in-repository feed or fallback is used; do not
 work around checksum, freshness or authenticated-feed verification guards.
-No new Cargo crate or version is needed. The inherited quick-xml lint failure
-remains unsuppressed.
+No new Cargo crate or version is needed. See the [Lakekeeper advisory report](RUSTSEC-UPSTREAM.md).

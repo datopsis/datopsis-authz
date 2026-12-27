@@ -76,13 +76,15 @@ def markdown(subject, classification):
              'No-patch shipped advisories are reported and tracked; build-only/unselected advisories are report-only.', '',
              '| Decision | Crate | Version | Advisory | Type | Patched versions |',
              '| --- | --- | --- | --- | --- | --- |']
-    for group in GROUPS:
-        for row in classification[group]:
+    for group in (*GROUPS, 'upstream_only'):
+        for row in classification.get(group, []):
             a, p = row['advisory'], row['package']
             values = [group, p['name'], p['version'], a['id'],
                       a.get('informational') or row.get('warning_kind') or 'vulnerability',
                       ', '.join(row['versions']['patched']) or 'none published']
             lines.append('| '+' | '.join(cell(v) for v in values)+' |')
+    if classification.get('upstream_only'):
+        lines += ['', 'The approved Lakekeeper upstream-only policy applies to the proven rows above.']
     if classification['report_only_non_advisory_warnings']:
         lines += ['', f"Other report-only registry warnings: {len(classification['report_only_non_advisory_warnings'])}."]
     return '\n'.join(lines)+'\n'

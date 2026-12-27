@@ -124,12 +124,19 @@ jobs:
               --build-arg "SOURCE_REVISION=$SOURCE_REVISION" \
               --build-arg "LOCK_SHA256=$(sha256sum artifacts/images.lock.json | cut -d ' ' -f 1)" .
           done
+          docker build -f Containerfile --target lakekeeper-build-evidence \
+            --output type=local,dest=reports/images/lakekeeper-authz \
+            --build-arg "BUILDER=$BUILDER" --build-arg "RUNTIME=$RUNTIME" \
+            --build-arg "SOURCE_REVISION=$SOURCE_REVISION" \
+            --build-arg "LOCK_SHA256=$(sha256sum artifacts/images.lock.json | cut -d ' ' -f 1)" .
           docker tag localhost/authz:s4a localhost/authz-serve:s1
           docker tag localhost/lakekeeper-authz:s4a localhost/lakekeeper-datopsis:s1
       - name: Native role selection, provenance and hardening assertions
         run: python3 scripts/image-hardening.py
       - name: Qualify embedded inventories before external fixture builds
         run: python3 scripts/shipped-rustsec.py --inventory-only
+      - name: Inspect shipped catalog ELF for SQLite symbols and strings
+        run: python3 scripts/lakekeeper-build-evidence.py binary reports/images/lakekeeper-authz
       - name: Retain native build and hardening evidence immediately
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -137,6 +144,8 @@ jobs:
           path: |
             reports/images/**/build-hardening.json
             reports/images/**/cargo-auditable.json
+            reports/images/lakekeeper-authz/lakekeeper-graph.json
+            reports/images/lakekeeper-authz/sqlite-*.json
           if-no-files-found: error
           retention-days: 14
       - run: python3 scripts/tls-smoke.py
