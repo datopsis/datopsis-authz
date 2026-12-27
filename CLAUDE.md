@@ -1,3 +1,6 @@
-# Instructions
+# datopsis-authz
 
-Read and follow [AGENTS.md](AGENTS.md). It contains the shared agent contract.
+The rules for this repository live in `AGENTS.md`, so that every agent reads the same ones.
+Do not duplicate them here; change `AGENTS.md` instead.
+
+@AGENTS.md
